@@ -1,0 +1,413 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-team/scripts"))
+import batch
+import monitor
+import terminal
+
+
+class FakeRex:
+    session = "session:fixture"
+    submit = True
+
+    def __init__(self, root):
+        self.fg = {"pid": 12, "name": "codex", "cwd": str(root)}
+        self.rows = {
+            "block:host": {
+                "block_id": "block:host",
+                "window_id": "window:host",
+                "creator_name": "com.superlogical.terminal",
+            }
+        }
+        self.commands = []
+        self.screen_text = "❯"
+        self.records = []
+        self.active = True
+        self.exited = None
+        self.paste = True
+
+    def blocks(self):
+        return self.rows.copy()
+
+    target = terminal.Rex.target
+
+    def json(self, *args):
+        self.commands.append(args)
+        self.rows["block:new"] = {
+            "block_id": "block:new",
+            "window_id": "window:host",
+            "label": args[args.index("--label") + 1],
+            "creator_name": "com.superlogical.terminal",
+        }
+        return {"block_ids": ["block:new"], "anchor_id": "block:host"}
+
+    def call(self, block, method):
+        if method == "process":
+            return {"foreground": self.fg, "last_exit": self.exited}
+        if method == "program_status":
+            return {"records": self.records}
+        raise AssertionError(method)
+
+    def screen(self, block):
+        return self.screen_text, self.active
+
+    def run(self, *args):
+        self.commands.append(args)
+        if args[:2] == ("block", "close"):
+            del self.rows[args[-1]]
+        if args[0] == "send" and self.paste:
+            self.screen_text += " " + args[-1]
+
+
+class HostTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name).resolve()
+        base = patch.object(batch, "BASE", self.project / "state")
+        base.start()
+        self.addCleanup(base.stop)
+        self.rex = FakeRex(self.project)
+        self.ident = "T-01"
+        self.plan = {
+            "mode": "dispatch",
+            "layout": "here",
+            "source": "用户指定",
+            "goal": "验证",
+            "inputs": "仅查看指定文件",
+            "deadline": "15 分钟",
+            "tasks": [{"agent": "codex", "goal": "复现", "scope": "只读", "acceptance": "有证据"}],
+        }
+
+    def create(self, launch=True):
+        self.data = batch.prepare(self.plan, self.project, "block:host")
+        self.data.update(host="block:host", session=self.rex.session, server=None, original_label="project")
+        self.root = batch.create(self.data)
+        self.args = self.rex, self.root, self.data, self.ident
+        self.task = self.data["tasks"][self.ident]
+        if launch:
+            terminal.launch(*self.args, [], False)
+
+    def probe(self, trust=False):
+        return terminal.probe(*self.args, trust, False)["state"]
+
+    def send(self):
+        return terminal.dispatch(*self.args, None)
+
+    def reply(self, state="done"):
+        folder, key = batch.paths(self.root, self.ident, self.task)
+        path = folder / "reply.md"
+        path.write_text(f"{state} 已核实\nKEY {key}\nBLOCK block:new\n\n关键证据")
+        return path
+
+    def collect(self):
+        monitor.collect(self.root, self.ident, self.task)
+
+    def dialog(self, cursor=True):
+        self.rex.records = [{"state": "blocked"}]
+        self.rex.screen_text = f"Do you trust the contents of this directory?\n{self.project}\n" + (
+            "❯ 1. Yes, I trust this folder\n2. No, exit"
+            if cursor
+            else "1. Yes, I trust this folder\n❯ 2. No, exit"
+        )
+
+    def test_minimum_and_layout(self):
+        with self.assertRaises(ValueError):
+            batch.prepare(self.plan, self.project, None)
+        self.plan["mode"] = "discussion"
+        with self.assertRaises(ValueError):
+            self.create()
+        self.plan["tasks"] *= 2
+        self.ident = "D-01/M01"
+        self.create()
+        self.assertIn("D-01/M02", self.data["tasks"])
+        self.assertIn(str(self.root / self.ident), self.rex.commands[0])
+        self.assertNotIn(str(self.root / "D-01"), self.rex.commands[0])
+        self.send()
+        self.reply()
+        self.collect()
+        batch.revise(self.root, self.data, self.ident, "反例")
+        self.assertEqual(self.task["limit"], 200)
+        self.rex.screen_text = "❯"
+        self.send()
+        self.reply()
+        self.collect()
+        with self.assertRaises(ValueError):
+            batch.revise(self.root, self.data, self.ident, "三轮")
+
+    def test_private_files_target_and_ticket(self):
+        self.create()
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.task["block"], "block:new")
+        self.assertEqual(self.rex.commands[0][:5], ("split", "-s", "session:fixture", "-b", "block:host"))
+        path, key = batch.verify_ticket(self.root, self.ident, self.task)
+        text = path.read_text()
+        for piece in [key, "BLOCK block:new", "reply.tmp", "reply.md", "不得代替用户批准", "复现", "有证据"]:
+            self.assertIn(piece, text)
+        path.write_text("changed")
+        with self.assertRaises(ValueError):
+            self.send()
+
+    def test_no_blind_retries(self):
+        self.create(launch=False)
+        with (
+            patch.object(self.rex, "json", side_effect=subprocess.TimeoutExpired("rex", 10)),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            terminal.launch(*self.args, [], False)
+        with self.assertRaises(ValueError):
+            terminal.launch(*self.args, [], False)
+        with batch.locked(self.root) as (_, data):
+            self.assertEqual(data["tasks"][self.ident]["state"], "launching")
+
+    def test_empty_records_done_and_owner(self):
+        self.create()
+        for records in [
+            [],
+            [{"state": "done"}],
+            [{"state": "idle"}],
+            [{"state": "error", "owner": {"name": "old", "pid": 12}}],
+        ]:
+            self.rex.records = records
+            self.assertEqual(self.probe(), "ready")
+        self.rex.records = [{"state": "idle"}, {"state": "blocked"}]
+        self.assertEqual(self.probe(), "blocked")
+        self.rex.records = [{"state": "working"}]
+        self.assertEqual(self.probe(), "starting")
+        self.rex.exited = {"status": 1}
+        self.assertEqual(self.probe(), "failed")
+
+    def test_old_history_and_other_prompts_do_not_send_keys(self):
+        self.create()
+        self.dialog()
+        old = self.rex.screen_text
+        self.rex.active = False
+        self.assertEqual(self.probe(True), "blocked")
+        self.rex.active = True
+        for screen in (
+            old + "\nAllow this command?\n❯ No",
+            old.replace(str(self.project), "/other"),
+            "❯ Trust settings overview\naccept suggestion",
+            old + "\n❯",
+            "Trusted directories",
+        ):
+            self.rex.screen_text = screen
+            self.probe(True)
+        self.dialog()
+        self.assertEqual(self.probe(False), "blocked")
+        for kind in ("permission", "auth", "question"):
+            self.rex.records = [{"state": "blocked", "kind": kind}]
+            self.probe(True)
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_trust_only_once_after_moving_and_rechecking(self):
+        self.create()
+        self.dialog(False)
+        self.assertEqual(self.probe(True), "blocked")
+        self.dialog()
+        for _ in range(3):
+            self.probe(True)
+        self.assertEqual([c[-1] for c in self.rex.commands[1:]], ["up", "enter"])
+        self.rex.records = [{"state": "idle"}]
+        self.rex.screen_text += "\n❯"
+        self.assertEqual(self.probe(True), "ready")
+
+    def test_trust_requires_stable_screen_and_matching_status(self):
+        self.create()
+        self.dialog()
+        self.rex.records = [{"state": "idle"}]
+        self.assertEqual(self.probe(True), "blocked")
+        self.dialog()
+        with patch.object(self.rex, "screen", side_effect=[(self.rex.screen_text, True), ("Login", True)]):
+            self.assertEqual(self.probe(True), "blocked")
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_foreground_exec_during_capture_is_not_ready(self):
+        self.create()
+        wrapper = {**self.rex.fg, "name": "node", "script": "/bin/codex.js"}
+        self.rex.records = [{"state": "blocked", "kind": "permission", "owner": self.rex.fg}]
+        with patch.object(terminal, "identity", side_effect=[wrapper, self.rex.fg]):
+            self.assertEqual(self.probe(), "starting")
+        self.assertEqual(self.probe(), "blocked")
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_status_reported_while_reading_screen_wins_over_empty_prompt(self):
+        self.create()
+
+        def report_permission(block):
+            self.rex.records = [{"state": "blocked", "kind": "permission"}]
+            return "❯", True
+
+        with patch.object(self.rex, "screen", side_effect=report_permission), self.assertRaises(ValueError):
+            self.send()
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_special_prompt_confirmation_is_bound_to_screen(self):
+        self.create()
+        self.rex.screen_text = "❯ suggestion\naccept suggestion"
+        snapshot = terminal.probe(*self.args, False, True)
+        self.rex.screen_text = "❯ other text"
+        with self.assertRaises(ValueError):
+            terminal.dispatch(*self.args, snapshot["fingerprint"])
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_capability_detection_and_active_screen(self):
+        with patch("terminal.shutil.which", return_value="rex"):
+            rex = terminal.Rex(session=self.rex.session)
+
+        def describe(*args):
+            return {"name": args[2].split(".")[-1], "args_schema": {"properties": {"area": {}}}}
+
+        with (
+            patch.object(rex, "run", return_value="--submit"),
+            patch.object(rex, "json", side_effect=describe),
+            patch.object(rex, "call", return_value={"content": "❯"}) as call,
+        ):
+            self.assertTrue(rex.submit)
+            self.assertEqual(rex.screen("block:fixture"), ("❯", True))
+            self.assertIn('"tag": "active"', call.call_args.args[-1])
+
+    def test_reuse_never_trusts_or_closes(self):
+        self.plan["tasks"][0]["reuse"] = "block:existing"
+        self.rex.rows["block:existing"] = dict(self.rex.rows["block:host"], block_id="block:existing")
+        self.create()
+        self.dialog()
+        self.assertEqual(self.probe(True), "blocked")
+        self.task["state"] = "accepted"
+        with self.assertRaises(ValueError):
+            terminal.close(*self.args, None)
+        self.assertFalse(self.rex.commands)
+
+    def test_dispatch_refuses_changed_foreground_or_input(self):
+        self.create()
+        self.probe()
+        for k, v in [("pid", 25), ("name", "bash"), ("cwd", "/")]:
+            with patch.dict(self.rex.fg, {k: v}), self.assertRaises(ValueError):
+                self.send()
+        self.rex.screen_text = "❯ unsaved"
+        with self.assertRaises(ValueError):
+            self.send()
+        self.rex.rows["block:new"]["window_id"] = "window:other"
+        self.assertEqual(self.probe(), "failed")
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_atomic_submit_and_no_replay(self):
+        self.create()
+        self.send()
+        self.assertEqual(
+            self.rex.commands[1][:6], ("send", "-s", self.rex.session, "-b", "block:new", "--submit")
+        )
+        with self.assertRaises(ValueError):
+            self.send()
+        self.assertEqual(len(self.rex.commands), 2)
+
+    @patch("terminal.time.sleep")
+    def test_legacy_paste_unconfirmed(self, _):
+        self.create()
+        self.rex.submit = self.rex.paste = False
+        with self.assertRaises(ValueError):
+            self.send()
+        self.assertEqual(self.task["state"], "sending")
+        self.assertEqual(len(self.rex.commands), 2)
+        with self.assertRaises(ValueError):
+            self.send()
+
+    @patch("terminal.time.sleep")
+    def test_legacy_paste_confirmed(self, _):
+        self.create()
+        self.rex.submit = False
+        self.send()
+        self.assertEqual(
+            self.rex.commands[-1], ("send-key", "-s", self.rex.session, "-b", "block:new", "enter")
+        )
+
+    def test_pending_wrong_identity_and_changed_receipt(self):
+        self.create()
+        self.send()
+        self.assertEqual(monitor.wait(self.root, 0)["pending"], [self.ident])
+        path = self.reply()
+        path.write_text(path.read_text().replace("r1", "r2"))
+        with self.assertRaises(ValueError):
+            self.collect()
+        self.reply()
+        self.collect()
+        self.assertEqual(self.task["state"], "review")
+        path.write_text(path.read_text() + "changed")
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_bad_receipt_does_not_hide_other_members(self):
+        self.plan["tasks"] *= 2
+        self.create()
+        self.send()
+        self.reply().write_text("wrong format")
+        other = self.data["tasks"]["T-02"]
+        other.update(block="block:other")
+        batch.render(self.root, self.data, "T-02")
+        other["state"] = "sent"
+        batch.save(self.root, self.data)
+        folder, key = batch.paths(self.root, "T-02", other)
+        (folder / "reply.md").write_text(f"done ok\nKEY {key}\nBLOCK block:other\n\nevidence")
+        result = monitor.wait(self.root, 0)
+        self.assertIn("T-01", result["errors"])
+        self.assertEqual(result["tasks"]["T-02"]["state"], "review")
+
+    def test_link_rejection(self):
+        self.create()
+        self.send()
+        folder, _ = batch.paths(self.root, self.ident, self.task)
+        (folder / "reply.md").symlink_to(self.root / "index.md")
+        with self.assertRaises(OSError):
+            self.collect()
+        folder.rename(folder.with_name("previous"))
+        folder.symlink_to(folder.with_name("previous"))
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_revision_budgets_and_history(self):
+        self.create()
+        for index, state in enumerate(("blocked", "failed", "done", "done")):
+            self.rex.screen_text = "❯"
+            self.send()
+            original = self.reply(state)
+            self.collect()
+            if index < 3:
+                batch.revise(self.root, self.data, self.ident, "核对新证据")
+                self.assertEqual(self.task["state"], "prepared")
+                self.assertTrue(original.is_file())
+        with self.assertRaises(ValueError):
+            batch.revise(self.root, self.data, self.ident, "超出预算")
+
+    def test_close_requires_acceptance_and_idle(self):
+        self.create()
+        self.send()
+        with self.assertRaises(ValueError):
+            terminal.close(*self.args, None)
+        self.task["state"] = "accepted"
+        self.rex.records = [{"state": "working"}]
+        with self.assertRaises(ValueError):
+            terminal.close(*self.args, None)
+        self.rex.records = [{"state": "done"}]
+        self.rex.screen_text = "❯"
+        terminal.close(*self.args, None)
+        self.assertEqual(set(self.rex.rows), {"block:host"})
+
+    def test_doctor_does_not_assume_inherited_identity(self):
+        with (
+            patch("terminal.shutil.which", return_value="rex"),
+            patch.dict(os.environ, {"REX_BLOCK": "other"}),
+        ):
+            rex = terminal.Rex()
+        with (
+            patch.object(rex, "run", return_value="rex 1.0.1"),
+            patch.object(rex, "json", return_value={"sessions": []}),
+        ):
+            self.assertNotIn("anchor", rex.doctor(None))
+            with self.assertRaises(ValueError):
+                rex.doctor("block:host")

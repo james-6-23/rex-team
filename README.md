@@ -22,7 +22,7 @@ npx skills add james-6-23/rex-team -g
 按提示选择要安装到哪些 Agent 即可。`-g` 表示装到用户目录，对所有项目生效。
 
 > [!NOTE]
-> 需要先装好 Node.js、[REX](https://www.superlogical.com/rex/docs/automate/agent-skill)，以及至少一个下表中的 CLI。
+> 安装工具需要 Node.js。主持人需要 [REX](https://www.superlogical.com/rex/docs/automate/agent-skill)、Python 3.9+（macOS 或 Linux，仅用标准库）和至少一种下表中的 CLI。成员只需能读工单、写回执。
 
 <details>
 <summary>不想逐项选择？一条命令装到全部支持的 Agent</summary>
@@ -70,7 +70,7 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi grok a
 | **Codex ×1** | 更省额度，一人通审 |
 | **Claude + Codex + OpenCode** | 覆盖更广，再加一个首次使用者视角 |
 
-也可以自己写，比如“Claude ×2 加 agy”。协作方式和终端位置会在同一次提问里问完，你已经说过的不会再问。没有得到你的答复，不会启动任何成员。
+也可以自己写，比如“Claude ×2 加 agy”。上表是派活示例，圆桌至少两名成员，只有一种 CLI 时也能开两个独立终端。协作方式和终端位置会在同一次提问里问完，你已经说过的不会再问。需要提问时，收到答复后才会启动成员。
 
 如果当前 Agent 没有可用的提问工具（例如没装提问扩展的 Pi），会改用一句话给出建议，等你确认。
 
@@ -108,14 +108,22 @@ flowchart LR
 
 - **工单自带规则**：没装这个 Skill 的成员也能照着执行。
 - **回执不等于通过**：成员说完成后，主持人还要核对证据和改动范围。
-- **过程可追溯**：工单、回执和索引都存成本地文件，中断后可以接着做。
+- **过程可追溯**：每个批次用 `batch.json` 保存状态，自动生成 `index.md`。每轮的工单、回执和复核记录分别保留。
+
+主持人用 [操作脚本](skills/rex-team/references/operations.md) 管理批次，在仓库根目录运行以下命令可检查本机环境和查看用法。两条命令都不会启动成员。
+
+```bash
+python3 skills/rex-team/scripts/rex_team.py doctor
+python3 skills/rex-team/scripts/rex_team.py --help
+```
 
 ## 使用前须知
 
 > [!IMPORTANT]
 > 每个成员都是真实运行的 CLI，会消耗对应账号的额度，工单内容也会发送给相应的模型。
 
-- **弹窗**：成员启动时出现的信任选择，主持人会一律自动选信任，该目录里的配置可能随之自动运行，各 CLI 也会记住这个选择。请只在你信任的目录里使用。登录、权限和命令执行类弹窗仍由你处理。
+- **弹窗**：只对已获信任授权的项目、新开的成员终端和可核实的当前目录弹窗尝试自动确认。信任后目录配置可能自动运行。历史内容无法排除、目录不符或画面不明时停止。登录、权限和命令执行类弹窗仍由你处理。
+- **定位**：主持人无法确认自己所在的终端时，不会猜测分屏位置。每次投递前会核对会话、成员终端、前台进程、工作目录和输入框。
 - **文件**：任务记录保存在 `~/.local/state/rex-team/`，不会自动清理。
 - **终端**：任务完成后，只关闭本批新开且已空闲的终端，不会动你自己开的。
 
@@ -132,13 +140,27 @@ npx skills remove rex-team -g   # 卸载
 skills/rex-team/
 ├── SKILL.md              角色判断、主持人准备、成员交付规则
 ├── agents/openai.yaml    Codex 等产品的展示信息
-├── assets/icon.svg       图标
+├── assets/               图标、工单与回执模板
+├── scripts/
+│   ├── rex_team.py       主持人命令入口
+│   ├── terminal.py       REX 定位、启动、投递、关闭
+│   ├── batch.py          批次索引、工单和轮次
+│   └── monitor.py        回执等待与校验
 └── references/
     ├── assemble.md       组队询问：成员组合、协作方式、终端位置
     ├── dispatch.md       派活、验收与任务状态
     ├── discussion.md     圆桌讨论
     └── operations.md     REX 终端操作
 ```
+
+## 本地测试
+
+```bash
+python3 -m unittest discover -s tests -v
+REX_TEAM_TEST_LIVE=1 python3 -m unittest discover -s tests -v
+```
+
+第一条运行模拟测试。第二条还会在临时目录启动独立的 REX 服务，用本地测试程序验证建窗、分屏、投递、收件和关闭。不会连接日常使用的会话，也不调用模型。
 
 ## 许可证
 
