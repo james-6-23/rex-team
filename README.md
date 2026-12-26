@@ -28,7 +28,7 @@ npx skills add james-6-23/rex-team -g
 <summary>不想逐项选择？一条命令装到全部支持的 Agent</summary>
 
 ```bash
-npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi antigravity antigravity-cli
+npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi grok antigravity antigravity-cli
 ```
 
 </details>
@@ -42,6 +42,7 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi antigr
 | OpenCode | `opencode` |
 | Antigravity CLI | `agy` |
 | Pi | `pi` |
+| Grok | `grok` |
 
 每一个都可以当主持人，也可以当成员。
 
@@ -59,7 +60,23 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi antigr
 
 在 Claude Code 里也可以输入 `/rex-team` 加上需求。
 
+### 开工前先问你一次
+
+没指定成员时，主持人会查看本机装了哪些 CLI，用当前 Agent 自带的提问工具给出几种搭配，你选一个就开工。例如：
+
+| 选项 | 分工 |
+|---|---|
+| **Claude + Codex（推荐）** | Claude 审实现，Codex 跑测试 |
+| **Codex ×1** | 更省额度，一人通审 |
+| **Claude + Codex + OpenCode** | 覆盖更广，再加一个首次使用者视角 |
+
+也可以自己写，比如“Claude ×2 加 agy”。协作方式和终端位置会在同一次提问里问完，你已经说过的不会再问。没有得到你的答复，不会启动任何成员。
+
+如果当前 Agent 没有可用的提问工具（例如没装提问扩展的 Pi），会改用一句话给出建议，等你确认。
+
 ### 两种协作方式
+
+可以只用一种，也可以先开圆桌定方案，再派活实现。
 
 | | 派活 | 圆桌 |
 |---|---|---|
@@ -69,17 +86,18 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi antigr
 
 ### 成员终端放在哪里
 
-需要新开终端而你没说位置时，主持人会先问一次：
+需要新开终端而你没说位置时，可以选下面三种。只说“新 tab”或“分屏”也行，分别按第一种和第三种处理。
 
-- **每个成员一个新 tab**：互不挤占，适合成员多的时候
+- **每个成员一个新 tab**：互不挤占，适合三人及以上
 - **一个新 tab 内分屏**：当前 tab 不变，又能同时看到所有成员
-- **当前 tab 分屏**：与主持人并排，适合一两个成员
+- **当前 tab 分屏**：与主持人并排，适合一两个成员。主持人认不出自己在哪个终端时，不会提供这一项
 
 ## 工作流程
 
 ```mermaid
 flowchart LR
     U([你]) -->|提需求| H[主持人]
+    H -.->|询问组合| U
     H -->|工单 task.md| A[成员 A]
     H -->|工单 task.md| B[成员 B]
     A -->|回执 reply.md| R{主持人复核}
@@ -97,7 +115,7 @@ flowchart LR
 > [!IMPORTANT]
 > 每个成员都是真实运行的 CLI，会消耗对应账号的额度，工单内容也会发送给相应的模型。
 
-- **弹窗**：主持人会自动确认目录信任弹窗，但仅限你指定的项目目录或本批任务目录。登录、权限和命令执行类弹窗仍由你处理。
+- **弹窗**：成员启动时出现的信任选择，主持人会一律自动选信任，该目录里的配置可能随之自动运行，各 CLI 也会记住这个选择。请只在你信任的目录里使用。登录、权限和命令执行类弹窗仍由你处理。
 - **文件**：任务记录保存在 `~/.local/state/rex-team/`，不会自动清理。
 - **终端**：任务完成后，只关闭本批新开且已空闲的终端，不会动你自己开的。
 
@@ -116,6 +134,7 @@ skills/rex-team/
 ├── agents/openai.yaml    Codex 等产品的展示信息
 ├── assets/icon.svg       图标
 └── references/
+    ├── assemble.md       组队询问：成员组合、协作方式、终端位置
     ├── dispatch.md       派活、验收与任务状态
     ├── discussion.md     圆桌讨论
     └── operations.md     REX 终端操作
