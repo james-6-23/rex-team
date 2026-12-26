@@ -351,7 +351,7 @@ class HostTests(unittest.TestCase):
         for i, (agent, screens) in enumerate(SCREENS.items(), 1):
             for name, text in screens.items():
                 with self.subTest(agent=agent, screen=name):
-                    if name == "trust":
+                    if name.startswith("trust"):
                         blocked = [{"state": "blocked", "kind": "permission"}]
                         result = terminal.classify(text, blocked, agent, False)
                         self.assertEqual(result, ("blocked", keys[agent]))

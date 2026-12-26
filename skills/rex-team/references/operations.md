@@ -83,7 +83,7 @@ The loop is watch, review, mark, then schedule --apply again. Follow the next th
 
 ### Worktrees
 
-To give every member its own copy, add `"worktrees": true` next to max_parallel. When to do that is described under "Worktree mode" in [Dispatch](dispatch.md). reads and writes stay relative to the project. Leave out project and reuse. create then returns overlaps instead of serial. launch makes the copy under trees in the batch folder, so CLIs may show a trust dialog for a folder they have not seen before.
+To give every member its own copy, add `"worktrees": true` next to max_parallel. When to do that is described under "Worktree mode" in [Dispatch](dispatch.md). reads and writes stay relative to the project. Leave out project and reuse. create then returns overlaps instead of serial. launch makes the copy under trees in the batch folder, so CLIs may show a trust dialog for a folder they have not seen before. Claude Code then asks about the whole repository the copy belongs to, and the answer lasts beyond the batch.
 
 ```sh
 python3 "$RT" merge "$B" T-02

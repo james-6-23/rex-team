@@ -449,7 +449,7 @@ def states(rex, block, fg):
 # A dialog title, never arbitrary "trust" text. Wording differs between CLIs and versions.
 DIALOG = re.compile(
     r"(?i)^(?:do you )?trust (?:the (?:contents|files) (?:of|in) )?"
-    r"(?:this|the files in this) (?:folder|directory|workspace|project)\?"
+    r"(?:this|the files in this) (?:folder|directory|workspace|project|repository)\?"
     r"|\bis this a project you created or one you trust\b"
 )
 TRUST = re.compile(r"(?i)^(?:yes,? *)?(?:i )?trust\b")
