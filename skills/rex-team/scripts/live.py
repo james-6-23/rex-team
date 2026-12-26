@@ -19,12 +19,12 @@ QUIET_MINUTES = 10
 # Alerts that need someone to act. The rest only suggest a closer look.
 URGENT = ("waiting", "help", "gone", "moved", "replaced", "session_missing", "error")
 MESSAGES = {
-    "gone": "成员已退出或终端已关闭",
-    "moved": "终端已移动或更名，可能被人接管",
-    "replaced": "前台进程或工作目录已改变，可能被人接管",
-    "session_missing": "原会话不存在",
-    "unreachable": "无法查询 Rex，终端状态未知",
-    "error": "成员程序报告错误",
+    "gone": "the member exited or its pane was closed",
+    "moved": "the pane was moved or renamed, someone may have taken it over",
+    "replaced": "the foreground process or folder changed, someone may have taken the pane over",
+    "session_missing": "the original session no longer exists",
+    "unreachable": "cannot reach Rex, so the state of the pane is unknown",
+    "error": "the member's program reports an error",
 }
 FAILURES = (ValueError, KeyError, TypeError, RuntimeError, OSError, subprocess.TimeoutExpired)
 
@@ -59,13 +59,13 @@ def observe(rex, root, ident, task):
         name = "waiting"
     elif result["state"] == "failed":
         name = "error"
-    elif "working" in reported or result["reason"] == "成员忙碌":
+    elif "working" in reported or result["reason"] == terminal.BUSY:
         name = "working"
     else:
         name = "unknown"
     view = {"terminal": name}
     if result["reason"] in ("enter", "up", "down", "y"):
-        view["detail"] = "目录信任弹窗"
+        view["detail"] = "folder trust dialog"
     elif name in ("waiting", "unknown"):
         view["detail"] = result["reason"]
     if terminal.vouchable(result):
@@ -126,26 +126,26 @@ def alerts_for(data, task, view):
     if task["state"] not in WAITING and task["state"] != "prepared":
         return found
     if name == "waiting":
-        add("waiting", f"等待处理  {view.get('detail', '')}".rstrip())
+        add("waiting", f"waiting for someone  {view.get('detail', '')}".rstrip())
     elif name in MESSAGES:
         add(name, MESSAGES[name] + (f"  {view['exit']}" if view.get("exit") else ""))
     if task["state"] == "prepared":
         return found
     progress = task.get("progress")
     if progress and progress["stage"].lower() == "blocked":
-        add("help", f"成员请求协助  {progress['summary']}")
+        add("help", f"the member asks for help  {progress['summary']}")
     if task["state"] in ("sending", "sent") and not task.get("ack"):
-        add("unconfirmed", "已投递，未确认接单")
+        add("unconfirmed", "sent, but the member has not confirmed it")
     if name == "idle":
-        add("idle", "终端空闲但没有回执，请核对画面")
+        add("idle", "the pane is idle but there is no reply, check the screen")
     due = data.get("deadline_at")
     if due and now() > when(due):
-        add("overdue", f"已超过截止时间 {due}")
+        add("overdue", f"past the deadline {due}")
     latest = [when(progress["at"])] if progress else []
     latest += [t for t in (moment(task, "received"), moment(task, "sent", "sending")) if t]
     quiet = seconds(max(latest), now()) if latest else None
     if quiet is not None and quiet >= QUIET_MINUTES * 60:
-        add("quiet", f"{quiet // 60} 分钟没有新进展，仅提示核查，不代表失败")
+        add("quiet", f"no news for {quiet // 60} minutes. Worth a look, not a failure")
     return found
 
 
@@ -186,7 +186,7 @@ def snapshot(directory, selected=None, collect=True):
     _, latest = batch.load(root)
     for ident in ids:
         if not same_target(data["tasks"][ident], latest["tasks"][ident]):
-            views[ident] = {"terminal": "stale", "detail": "查询期间任务已更新，请重新查询"}
+            views[ident] = {"terminal": "stale", "detail": "the task changed during the query, ask again"}
     return root, latest, views
 
 
@@ -267,7 +267,7 @@ class Events:
         if block not in self.blocks:
             return
         if payload.get("name") == "child_exited":
-            self.exits[block] = f"退出码 {payload['payload'].get('exit_code')}"
+            self.exits[block] = f"exit code {payload['payload'].get('exit_code')}"
         self.changed.put(block)
 
     def wait(self, limit):
@@ -299,12 +299,12 @@ class Events:
 
 def watch(directory, timeout, selected=None, every=False, receipts=False):
     """Return at the first receipt, or when all arrive, or when a member needs someone."""
-    require(0 <= timeout < float("inf"), "等待秒数必须是有限非负数")
+    require(0 <= timeout < float("inf"), "the timeout must be a finite number of seconds, zero or more")
     began = time.monotonic()
     root, data = batch.load(directory)
     selected = selected or [i for i, t in data["tasks"].items() if t["state"] not in pool.SETTLED]
     for ident in selected:
-        require(ident in data["tasks"], f"批次中没有任务 {ident}")
+        require(ident in data["tasks"], f"the batch has no task {ident}")
     # A delivery waiting for its cross review can't be settled yet, so it isn't news either.
     known = {
         i
@@ -426,10 +426,19 @@ class Watch:
                 if found:
                     result["alerts"][ident] = found
         if result["errors"]:
-            result["next"] = "异常回执不会自行恢复。人工核对后，指定其余任务编号再执行 watch"
+            result["next"] = (
+                "A broken reply does not fix itself. Check it by hand, "
+                "then run watch again and name the other tasks"
+            )
         elif pending:
             if "members" in self.data and reason != "timeout":
-                result["next"] = "复核或处理触发项后执行 schedule 安排下一批，再执行 watch"
+                result["next"] = (
+                    "Review or handle what triggered this, run schedule "
+                    "for the next tickets, then run watch again"
+                )
                 return result
-            result["next"] = "仍有未收回执。本命令结束后不会自动唤醒主持人，处理触发项后需再次执行 watch"
+            result["next"] = (
+                "Replies are still missing. Nothing wakes the host once this command ends, so handle what "
+                "triggered this and run watch again"
+            )
         return result

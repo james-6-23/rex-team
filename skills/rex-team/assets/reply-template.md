@@ -1,18 +1,18 @@
-done （一句结论，失败或阻塞时将首词改为 failed 或 blocked）
+done (one sentence with the outcome, say failed or blocked instead if that is the outcome)
 KEY $key
 BLOCK $block
 
-## 结论
-（按工单要求写结论正文，字数上限只算本小节）
+## Conclusion
+(what the ticket asks for, only this section counts towards the word limit)
 
-## 产物与改动
-（列明路径，未修改项目时说明）
+## Output and changes
+(paths, or say that the project was not changed)
 
-## 关键证据
-（基线、命令、结果或可核实依据）
+## Evidence
+(baseline, commands, results or other facts that can be checked)
 
-## 范围检查
-（说明已核对的范围及有无越界）
+## Scope check
+(what you checked and whether anything went out of scope)
 
-## 遗留问题
-（无则写无，必要时说明需主持人处理的事项）
+## Open issues
+(none, or what the host has to deal with)

@@ -9,55 +9,63 @@ from datetime import datetime, timedelta, timezone
 
 import changes
 from batch import locked, now, one_line, read_file, require, round_dir, save, stamp, verify_ticket, when
+from words import say
 
 DELIVERED = ("sending", "sent", "received", "pending")
 STAGE, SUMMARY = 40, 200
-CONCLUSION = "## 结论"
-# Each Chinese character counts as one, and so does each run of letters and digits.
-HAN = r"\u3400-\u9fff\uf900-\ufaff"
+CONCLUSION = "## Conclusion"
+# Tickets written before the skill switched to English ask for this one.
+CONCLUSIONS = (CONCLUSION, "## 结论")
+# Each Chinese character or kana counts as one, and so does each run of letters and digits.
+HAN = r"\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
 WORD = re.compile(rf"[{HAN}]|[^\W_{HAN}]+(?:[.'_-][^\W_{HAN}]+)*")
+
+
+# How the first line of the reply template ends, now and before. Left in place, nothing was reported.
+PLACEHOLDER = ("say failed or blocked instead if that is the outcome)", "将首词改为 failed 或 blocked）")
 
 
 def measure(text, limit):
     """Size of the conclusion section. count is None when the member left the section out."""
     lines = [line.rstrip() for line in text.splitlines()]
-    if CONCLUSION not in lines:
+    start = next((i for i, line in enumerate(lines) if line in CONCLUSIONS), None)
+    if start is None:
         return {"count": None, "limit": limit}
-    body = lines[lines.index(CONCLUSION) + 1 :]
+    body = lines[start + 1 :]
     end = next((i for i, line in enumerate(body) if line.startswith("## ")), len(body))
     return {"count": len(WORD.findall("\n".join(body[:end]))), "limit": limit}
 
 
-def oversize(item):
+def oversize(item, lang="en"):
     """Why a round breaks its length limit, or None. Rounds from older tickets were never measured."""
     size = item.get("length")
     if not size:
         return None
     if size["count"] is None:
-        return "回执缺少「结论」小节，无法核对字数"
+        return say(lang, "the reply has no Conclusion section, so its length cannot be checked")
     if size["count"] > size["limit"]:
-        return f"结论 {size['count']} 字，超过上限 {size['limit']} 字"
+        return say(lang, "the conclusion has {count} words, over the limit of {limit}", **size)
     return None
 
 
 def read_note(folder, name, key, task):
     """Validate one optional member file. The caller reports problems without failing the task."""
     value = json.loads(read_file(folder / name, 8192)[0])
-    require(isinstance(value, dict), "不是 JSON 对象")
-    require(value.get("key") == key, "编号或轮次不符")
-    require(value.get("block") == task["block"], "成员身份不符")
+    require(isinstance(value, dict), "not a JSON object")
+    require(value.get("key") == key, "task ID or round does not match")
+    require(value.get("block") == task["block"], "member identity does not match")
     at = when(value.get("at"))
     # Members write whole seconds, so compare from the start of the second we began sending.
     since = task.get("times", {}).get("sending")
-    require(not since or at >= when(since), "时间早于本轮投递")
-    require(at <= now() + timedelta(minutes=1), "时间在未来")
+    require(not since or at >= when(since), "dated before this round was sent")
+    require(at <= now() + timedelta(minutes=1), "dated in the future")
     note = {"at": at.astimezone().isoformat(timespec="seconds")}
     if name == "progress.json":
         for field, longest in (("stage", STAGE), ("summary", SUMMARY)):
             note[field] = one_line(value.get(field))
-            require(len(note[field]) <= longest, f"{field} 超过 {longest} 字")
+            require(len(note[field]) <= longest, f"{field} is longer than {longest} characters")
         last = task.get("progress")
-        require(not last or at >= when(last["at"]), "比已记录的进展更旧")
+        require(not last or at >= when(last["at"]), "older than the progress already on record")
     return note
 
 
@@ -73,7 +81,7 @@ def collect_notes(folder, key, task):
         except FileNotFoundError:
             continue
         except (OSError, ValueError, TypeError) as exc:
-            ignored.append(f"{key}/{name} 已忽略，{exc}")
+            ignored.append(f"{key}/{name} ignored, {exc}")
             continue
         if name == "ack.json":
             if task["state"] in ("sending", "sent"):
@@ -94,26 +102,26 @@ def collect(root, ident, task):
     try:
         text, seen = read_file(path.with_name("reply.md"))
     except FileNotFoundError:
-        require("receipt" not in task, f"{key} 定稿回执消失")
+        require("receipt" not in task, f"{key} the final reply disappeared")
         return ignored
     if "receipt" in task:
-        require(task["receipt"] == seen, f"{key} 定稿回执发生变化，禁止验收")
+        require(task["receipt"] == seen, f"{key} the final reply was changed, do not accept it")
         return ignored
-    require(task["state"] in DELIVERED, f"{key} 投递前已有回执")
+    require(task["state"] in DELIVERED, f"{key} had a reply before the ticket was sent")
     # Members sometimes put a blank line after the conclusion. Identity is still checked exactly.
     lines = [s.rstrip() for s in text.splitlines() if s.strip()]
     require(
         len(lines) >= 3 and lines[1:3] == [f"KEY {key}", f"BLOCK {task['block']}"],
-        f"{key} 回执编号或成员身份不符",
+        f"{key} the reply names another task or member",
     )
     status = re.fullmatch(r"(done|failed|blocked)\s+\S.*", lines[0])
     require(
-        status and "（一句结论" not in lines[0] and len(lines) > 3,
-        f"{key} 回执首行或正文无效",
+        status and not lines[0].endswith(PLACEHOLDER) and len(lines) > 3,
+        f"{key} the first line or body of the reply is not valid",
     )
     task.update(receipt=seen, state="review" if status[1] == "done" else status[1])
     # Only tickets that asked for the section can be held to it.
-    if CONCLUSION in read_file(path)[0].splitlines():
+    if set(CONCLUSIONS) & set(read_file(path)[0].splitlines()):
         task["length"] = measure(text, task["limit"])
     stamp(task, "reply", datetime.fromtimestamp(seen["mtime_ns"] / 1e9, timezone.utc))
     return ignored
@@ -130,7 +138,9 @@ def receive(root, data, ident):
         late = round_dir(root, ident, item) / "reply.md"
         if item["state"] == "handed_over" and os.path.lexists(late):
             ignored.append(
-                f"{ident}/r{item['round']} 交接后才收到回执，只归入原轮，不算交付，请核实原成员已停止 {late}"
+                f"{ident}/r{item['round']} replied after the handover. "
+                "It stays with its own round and does not "
+                f"count as delivery. Check that the old member has stopped {late}"
             )
     return ignored
 
@@ -151,7 +161,7 @@ def scan(directory, selected=None, force=False):
         tasks = data["tasks"]
         pending, errors, ignored, changed = [], {}, {}, False
         for ident in selected or list(tasks):
-            require(ident in tasks, f"批次中没有任务 {ident}")
+            require(ident in tasks, f"the batch has no task {ident}")
             task = tasks[ident]
             before = copy.deepcopy(task)
             try:
@@ -192,7 +202,7 @@ def scan(directory, selected=None, force=False):
 
 
 def wait(directory, seconds, selected=None):
-    require(0 <= seconds < float("inf"), "等待秒数必须是有限非负数")
+    require(0 <= seconds < float("inf"), "the timeout must be a finite number of seconds, zero or more")
     end = time.monotonic() + seconds
     while True:
         result = scan(directory, selected, force=not seconds)[1]

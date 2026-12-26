@@ -109,11 +109,14 @@ class HostTests(unittest.TestCase):
         self.plan = {
             "mode": "dispatch",
             "layout": "here",
+            "language": "en",
             "source": "用户指定",
             "goal": "验证",
             "inputs": "仅查看指定文件",
             "deadline": "15 分钟",
-            "tasks": [{"agent": "codex", "role": "复现", "goal": "复现", "scope": "只读", "acceptance": "有证据"}],
+            "tasks": [
+                {"agent": "codex", "role": "复现", "goal": "复现", "scope": "只读", "acceptance": "有证据"}
+            ],
         }
 
     def create(self, launch=True):
@@ -184,8 +187,8 @@ class HostTests(unittest.TestCase):
             "BLOCK block:new",
             "reply.tmp",
             "reply.md",
-            "不得代替用户批准",
-            "登录凭据",
+            "Never approve anything on behalf of the user",
+            "login credentials",
             "复现",
             "有证据",
         ]:
@@ -298,7 +301,9 @@ class HostTests(unittest.TestCase):
                     elif name.startswith("busy"):
                         # No status report here, so the empty box alone would look ready.
                         self.assertEqual(terminal.composer(text, agent), "")
-                        self.assertEqual(terminal.classify(text, [], agent, True), ("starting", "成员忙碌"))
+                        self.assertEqual(
+                            terminal.classify(text, [], agent, True), ("starting", terminal.BUSY)
+                        )
                     elif name.startswith("leftover"):
                         self.assertEqual(
                             terminal.classify(text, [], agent, True), ("starting", terminal.LEFTOVER)
@@ -326,7 +331,7 @@ class HostTests(unittest.TestCase):
                 text = SCREENS[agent]["idle"]
                 self.assertEqual(text.count(old), 1)
                 result = terminal.classify(text.replace(old, new), [{"state": "idle"}], agent, True)
-                self.assertEqual(result, ("starting", "未识别空输入框"))
+                self.assertEqual(result, ("starting", terminal.UNREADABLE))
 
     def look(self, agent, colours):
         """What a member with this coloured screen is taken for."""
@@ -433,10 +438,10 @@ class HostTests(unittest.TestCase):
     @patch("terminal.time.monotonic", side_effect=itertools.count())
     def test_vouched_box_without_signs_of_work_stays_open(self, *_):
         seen = self.unreadable()
-        with self.press(lambda: None), self.assertRaisesRegex(ValueError, "看不出"):
+        with self.press(lambda: None), self.assertRaisesRegex(ValueError, "cannot tell"):
             terminal.dispatch(*self.args, seen)
         self.assertEqual(self.task["state"], "sending")
-        with self.assertRaisesRegex(ValueError, "需重新核实"):
+        with self.assertRaisesRegex(ValueError, "check it again"):
             terminal.dispatch(*self.args, seen)
         folder = batch.paths(self.root, self.ident, self.task)[0]
         seen = terminal.probe(*self.args, False, True)["fingerprint"]
@@ -455,7 +460,9 @@ class HostTests(unittest.TestCase):
         ):
             with self.subTest(draft=draft):
                 text = SCREENS["codex"]["idle"].replace("Ask Codex to do anything", draft)
-                self.assertEqual(terminal.classify(text, [], "codex", True), ("starting", "未识别空输入框"))
+                self.assertEqual(
+                    terminal.classify(text, [], "codex", True), ("starting", terminal.UNREADABLE)
+                )
 
     @patch("terminal.time.sleep")
     def test_leftover_answer_is_cleared_only_while_starting(self, _):
@@ -505,7 +512,7 @@ class HostTests(unittest.TestCase):
         self.task["state"] = "sending"
         self.reply()
         before = list(self.rex.commands)
-        with self.assertRaisesRegex(ValueError, "禁止重发"):
+        with self.assertRaisesRegex(ValueError, "do not send again"):
             self.send()
         self.assertEqual(self.rex.commands, before)
         self.collect()

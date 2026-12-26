@@ -1,53 +1,55 @@
 # $key
 
-成员 $agent，完整 block 为 `$block`。主持人 $host，REX 会话 $session。
-工作目录为 `$project`。本轮交付目录为 `$directory`。
+You are member $agent and your full block is `$block`. The host is $host in REX session $session.
+Work in `$project`. The folder for this round is `$directory`.
 
-## 任务
+Language of the user is `$language`. Write the text of your reply, your progress notes and any document made for the user in that language. Keep the section headings of the reply, the first words done, failed and blocked, and the KEY and BLOCK lines exactly as in the template. Code, code comments and project files follow the conventions of the project.
 
-批次目标为 $batch_goal
+## Task
 
-你的任务是 $goal
+Goal of the batch: $batch_goal
 
-## 背景与输入
+Your task: $goal
+
+## Background and inputs
 
 $inputs
 
-## 范围与禁区
+## Scope and limits
 
 $scope
-保留现有改动，未经授权不得切换分支、清理、提交或推送。
-不得读取、复制或移动登录凭据和 CLI 的个人配置。除非上面写明，不得启动其他 Agent、终端会话或后台服务。需要时写 blocked 说明。
+Keep existing changes. Do not switch branches, clean up, commit or push unless you are authorised to.
+Do not read, copy or move login credentials or the personal configuration of any CLI. Do not start other agents, terminal sessions or background services unless it says so above. If you need one, reply blocked and explain.
 $mode_rules
 
-## 验收和交付
+## Acceptance and delivery
 
 $acceptance
-产物 $output。回执的「结论」小节最多 $limit 字，汉字每个算一字，连续的英文或数字算一字，标点不计。其他小节只列要点，不得把正文移过去。截止条件为 $deadline。
+Output: $output. The Conclusion section of the reply has at most $limit words. Each Chinese character or Japanese kana counts as one word, so does each run of letters or digits, and punctuation does not count. Other sections only list key points. Do not move the main text there. Deadline: $deadline.
 $followup
 
-## 成员交付
+## Member delivery
 
 $rules
 
-## 接单与进展
+## Taking on the task and reporting progress
 
-这两份文件可选，写不了就跳过，不影响交付。只写本轮目录，写好临时文件再更名，写回执后不再更新。
+Both files are optional. Skip them if you cannot write them, delivery is not affected. Write only in the folder of this round, write a temporary file first and then rename it, and stop updating once the reply is written.
 
-核对工单无误后执行一次，表示已接单。
+Once you have checked the ticket, run this one time to say you have taken it on.
 
 ```sh
 printf '{"key":"%s","block":"%s","at":"%s"}\n' '$key' '$block' "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" > '$directory/ack.tmp' && mv '$directory/ack.tmp' '$directory/ack.json'
 ```
 
-进入新阶段或需要协助时更新进展，不需要定时汇报。替换末尾两个参数，依次是阶段（40 字内，需要协助时固定写 blocked）和摘要（一句话，200 字内，不含双引号和反斜杠）。摘要不写凭据、终端原文或其他成员的答案。
+Update progress when you enter a new stage or need help, not on a schedule. Replace the last two arguments. The first is the stage, up to 40 characters, and always blocked when you need help. The second is a one-sentence summary, up to 200 characters, with no double quotes, single quotes or backslashes. Leave out credentials, raw terminal output and the answers of other members.
 
 ```sh
-printf '{"key":"%s","block":"%s","at":"%s","stage":"%s","summary":"%s"}\n' '$key' '$block' "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" '阶段' '摘要' > '$directory/progress.tmp' && mv '$directory/progress.tmp' '$directory/progress.json'
+printf '{"key":"%s","block":"%s","at":"%s","stage":"%s","summary":"%s"}\n' '$key' '$block' "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'STAGE' 'SUMMARY' > '$directory/progress.tmp' && mv '$directory/progress.tmp' '$directory/progress.json'
 ```
 
-## 回执模板
+## Reply template
 
-在本轮目录写 reply.tmp，替换括号内的提示文字，首行状态三选一，前三行之间不空行。确认无误且目标不存在后在同目录更名为 `$reply`。
+Write reply.tmp in the folder of this round. Replace every hint in brackets, start the first line with one of the three states, and leave no blank lines between the first three lines. When everything is right and the target does not exist yet, rename it in the same folder to `$reply`.
 
 $reply_template

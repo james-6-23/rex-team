@@ -27,8 +27,8 @@ while True:
     message = input("❯ ")
     print("处理中", flush=True)
     _, key, rest = message.split(" ", 2)
-    task = Path(rest.split(" ", 1)[1])
-    block = task.read_text().split("完整 block 为 " + chr(96))[1].split(chr(96))[0]
+    task = Path(rest[rest.index("/"):])
+    block = task.read_text().split("full block is " + chr(96))[1].split(chr(96))[0]
     if mode:
         for part in task.read_text().split("```sh\n")[1:]:
             subprocess.run(["/bin/sh", "-c", part.split("\n```")[0]], check=True)
@@ -131,11 +131,18 @@ class IsolatedRex(unittest.TestCase):
             "mode": "discussion",
             "layout": "shared",
             "goal": "测试",
+            "language": "en",
             "inputs": "共享材料",
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "role": "测试", "goal": goal, "scope": "只读", "acceptance": "有回执"}
+                {
+                    "agent": "teamfixture",
+                    "role": "测试",
+                    "goal": goal,
+                    "scope": "只读",
+                    "acceptance": "有回执",
+                }
                 for goal in ("审查一", "审查二")
             ],
         }
@@ -162,10 +169,19 @@ class IsolatedRex(unittest.TestCase):
             "mode": "dispatch",
             "layout": "here",
             "goal": "并发投递",
+            "language": "en",
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
-            "tasks": [{"agent": "teamfixture", "role": "测试", "goal": "独立工作", "scope": "只读", "acceptance": "有回执"}],
+            "tasks": [
+                {
+                    "agent": "teamfixture",
+                    "role": "测试",
+                    "goal": "独立工作",
+                    "scope": "只读",
+                    "acceptance": "有回执",
+                }
+            ],
         }
         root = self.cli("create", "-S", self.addr, "-s", self.session, "-b", self.host, plan=plan)["batch"]
         self.cli("launch", root, "T-01")
@@ -190,11 +206,18 @@ class IsolatedRex(unittest.TestCase):
             "mode": "dispatch",
             "layout": "tabs",
             "goal": "复核 OSC 7501",
+            "language": "en",
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "role": "测试", "goal": goal, "scope": "只读", "acceptance": "核对状态"}
+                {
+                    "agent": "teamfixture",
+                    "role": "测试",
+                    "goal": goal,
+                    "scope": "只读",
+                    "acceptance": "核对状态",
+                }
                 for goal in ("权限阻塞", "空闲")
             ],
         }
@@ -213,11 +236,18 @@ class IsolatedRex(unittest.TestCase):
             "mode": mode,
             "layout": layout,
             "goal": "恢复与等待",
+            "language": "en",
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "role": "测试", "goal": f"任务 {i}", "scope": "只读", "acceptance": "有回执"}
+                {
+                    "agent": "teamfixture",
+                    "role": "测试",
+                    "goal": f"任务 {i}",
+                    "scope": "只读",
+                    "acceptance": "有回执",
+                }
                 for i in range(len(modes))
             ],
         }
@@ -256,10 +286,19 @@ class IsolatedRex(unittest.TestCase):
                     "mode": "dispatch",
                     "layout": layout,
                     "goal": "布局",
+                    "language": "en",
                     "inputs": "仅模拟",
                     "deadline": "测试结束",
                     "source": "fixture",
-                    "tasks": [{"agent": "teamfixture", "role": "测试", "goal": "x", "scope": "只读", "acceptance": "x"}]
+                    "tasks": [
+                        {
+                            "agent": "teamfixture",
+                            "role": "测试",
+                            "goal": "x",
+                            "scope": "只读",
+                            "acceptance": "x",
+                        }
+                    ]
                     * count,
                 }
                 flags = ("-S", self.addr, "-s", self.session, "-b", self.host)
@@ -341,6 +380,7 @@ class IsolatedRex(unittest.TestCase):
             "mode": "dispatch",
             "layout": "shared",
             "goal": "成员池",
+            "language": "en",
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
@@ -403,6 +443,7 @@ class IsolatedRex(unittest.TestCase):
             "mode": "dispatch",
             "layout": "tabs",
             "goal": "替补",
+            "language": "en",
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
@@ -453,7 +494,7 @@ class IsolatedRex(unittest.TestCase):
         self.go(root, "T-03")
         result = self.cli("watch", root, "T-03", "--timeout", "12", code=1)
         self.assertEqual(result["alerts"]["T-03"][0]["code"], "gone")
-        self.assertIn("退出码 3", result["alerts"]["T-03"][0]["message"])
+        self.assertIn("exit code 3", result["alerts"]["T-03"][0]["message"])
         before = self.panes()
         live = self.cli("status", root, "--live")["tasks"]
         self.assertEqual([live[k]["terminal"] for k in live], ["idle", "waiting", "gone"])

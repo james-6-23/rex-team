@@ -293,7 +293,7 @@ class Recovery(Phase3):
         self.edit(state="sending")
         step = self.plan_for()
         self.assertEqual(step["action"], "inspect")
-        self.assertIn("禁止重发", step["advice"])
+        self.assertIn("Never send again", step["advice"])
         self.member()["screen"] = "❯ " + terminal.ticket_message(folder / "task.md", key)
         self.member()["records"] = [{"state": "idle"}]
         self.assertEqual(self.plan_for()["action"], "enter")
@@ -403,7 +403,7 @@ class Listing(Phase3):
         self.make()
         result = self.find()
         self.assertEqual(set(result["unfinished"]), {first, self.root.name})
-        self.assertIn("用户指定", result["next"])
+        self.assertIn("Ask the user", result["next"])
         link = self.project / "link"
         link.symlink_to(self.project)
         self.assertEqual(len(self.find(link)["batches"]), 2)
@@ -443,7 +443,7 @@ class Listing(Phase3):
         self.assertIsNone(row["times"])
         self.assertEqual(self.plan_for()["action"], "watch")
         self.reply()
-        self.assertIn("耗时  未知", Path(report.report(self.root)["report"]).read_text())
+        self.assertIn("Time taken  unknown", Path(report.report(self.root)["report"]).read_text())
 
 
 class Live(Phase3):
@@ -483,7 +483,7 @@ class Live(Phase3):
         self.member()["records"] = [{"state": "blocked"}]
         self.member()["screen"] = base.SCREENS["codex"]["trust"]
         row = live.status(self.root)["tasks"]["T-01"]
-        self.assertEqual((row["terminal"], row["detail"]), ("waiting", "目录信任弹窗"))
+        self.assertEqual((row["terminal"], row["detail"]), ("waiting", "folder trust dialog"))
         self.assertFalse(self.rex.commands)
         self.assertEqual(self.task()["trust_actions"], [])
 
@@ -626,7 +626,7 @@ class Notes(Phase3):
         for command in commands:
             subprocess.run(["/bin/sh", "-c", command], check=True)
         self.assertNotIn("ignored", self.collect())
-        self.assertEqual(self.task()["progress"]["stage"], "阶段")
+        self.assertEqual(self.task()["progress"]["stage"], "STAGE")
         self.assertEqual(self.task()["state"], "received")
 
     def test_manual_mark_still_works_with_an_ack(self):
@@ -680,7 +680,7 @@ class Watch(Phase3):
         result = self.watch([lambda _: self.reply("T-02")])
         self.assertEqual((result["reason"], result["triggered"]), ("receipt", ["T-02"]))
         self.assertEqual(result["pending"], ["T-01", "T-03"])
-        self.assertIn("再次执行", result["next"])
+        self.assertIn("again", result["next"])
         # An unreviewed receipt comes straight back. An accepted one never does.
         self.assertEqual(self.watch()["triggered"], ["T-02"])
         self.run_cli("mark", task="T-02", state="accepted", note="已复核")
@@ -717,10 +717,10 @@ class Watch(Phase3):
 
         def leave(events):
             self.rex.rows.pop("block:m2", None)
-            events.exits["block:m2"] = "退出码 3"
+            events.exits["block:m2"] = "exit code 3"
 
         result = self.watch([leave], selected=["T-02"])
-        self.assertIn("退出码 3", result["alerts"]["T-02"][0]["message"])
+        self.assertIn("exit code 3", result["alerts"]["T-02"][0]["message"])
         result = self.watch([lambda _: self.progress("T-03", "blocked", "缺少依赖")], selected=["T-03"])
         self.assertIn("缺少依赖", str(result["alerts"]["T-03"]))
         # The host already knows about these and only wants receipts.
@@ -768,7 +768,7 @@ class Watch(Phase3):
         self.reply().write_text("坏回执")
         result = self.watch()
         self.assertEqual((result["reason"], result["triggered"]), ("error", ["T-01"]))
-        self.assertIn("其余任务", result["next"])
+        self.assertIn("other tasks", result["next"])
         # The broken receipt stays on report, but the good one is still delivered.
         self.assertEqual(self.watch([lambda _: None], selected=["T-02"])["reason"], "timeout")
         self.make(3, dispatch=True)
@@ -800,7 +800,7 @@ class Watch(Phase3):
         try:
             self.assertTrue(events.live.wait(5))
             self.assertTrue(events.wait(5))
-            self.assertEqual(events.exits, {"block:m1": "退出码 3"})
+            self.assertEqual(events.exits, {"block:m1": "exit code 3"})
             self.assertFalse(events.wait(0.1))
             self.assertFalse(events.lost)
         finally:
@@ -812,7 +812,7 @@ class Watch(Phase3):
 class Length(Phase3):
     def answer(self, ident, conclusion):
         path = self.reply(ident)
-        section = "" if conclusion is None else f"\n\n## 结论\n{conclusion}"
+        section = "" if conclusion is None else f"\n\n## Conclusion\n{conclusion}"
         path.write_text(path.read_text().replace("\n\n关键证据", f"{section}\n\n## 关键证据\n" + "多" * 50))
 
     def test_words(self):
@@ -835,16 +835,16 @@ class Length(Phase3):
         result = monitor.wait(self.root, 0)
         self.assertFalse(result["errors"])
         self.assertEqual(set(result["over_limit"]), {"T-01", "T-02"})
-        self.assertIn("11 字，超过上限 10 字", result["over_limit"]["T-01"])
-        self.assertIn("缺少", result["over_limit"]["T-02"])
+        self.assertIn("11 words, over the limit of 10", result["over_limit"]["T-01"])
+        self.assertIn("no Conclusion", result["over_limit"]["T-02"])
         self.run_cli("mark", task="T-01", state="accepted", note="内容可用")
         self.assertEqual(set(monitor.wait(self.root, 0)["over_limit"]), {"T-02"})
-        self.assertEqual(len([p for p in self.run_cli("report")["problems"] if "结论" in p]), 2)
+        self.assertEqual(len([p for p in self.run_cli("report")["problems"] if "onclusion" in p]), 2)
 
     def test_tickets_that_never_asked_for_the_section_are_not_measured(self):
         self.make(dispatch=True)
         path = self.folder()[0] / "task.md"
-        path.write_text(path.read_text().replace("## 结论\n", ""))
+        path.write_text(path.read_text().replace("## Conclusion\n", ""))
         self.edit(ticket=batch.read_file(path)[1])
         self.reply()
         self.assertNotIn("over_limit", monitor.wait(self.root, 0))
@@ -859,8 +859,8 @@ class Length(Phase3):
         self.assertNotIn("length", self.task())
         self.run_cli("report")
         text = (self.root / "report.md").read_text()
-        self.assertIn("第 1 轮  未验收，已由第 2 轮取代", text)
-        self.assertNotIn("待主持人复核", text)
+        self.assertIn("Round 1  not judged, replaced by round 2", text)
+        self.assertNotIn("waiting for the host", text)
         self.assertIn("T-01/r1  superseded by r2", (self.root / "index.md").read_text())
 
 
@@ -878,7 +878,7 @@ class Reports(Phase3):
         self.assertFalse(result["complete"])
         self.assertEqual(len(result["gaps"]), 3)
         self.assertTrue(any("T-02" in p for p in result["problems"]))
-        for piece in ("failed 已核实", "补充反例", "T-01/r1/reply.md", "T-01/r2/task.md", "已验收 0/3"):
+        for piece in ("failed 已核实", "补充反例", "T-01/r1/reply.md", "T-01/r2/task.md", "0/3 accepted"):
             self.assertIn(piece, text)
 
     def test_archive_needs_finished_work_and_keeps_everything(self):
@@ -917,7 +917,7 @@ class Reports(Phase3):
             return done.returncode, json.loads(done.stdout or done.stderr)
 
         code, found = cli("list", "--project", str(self.project))
-        self.assertEqual((code, found["next"]), (0, "没有未决批次"))
+        self.assertEqual((code, found["next"]), (0, "No unfinished batch"))
         self.assertEqual(cli("resume", str(self.project / "B-none"))[0], 2)
 
 

@@ -26,37 +26,43 @@ SETTLE = 2
 
 
 def arguments():
-    cli = argparse.ArgumentParser(description="REX 团队主持人工具，使用完整 session / block ID")
+    cli = argparse.ArgumentParser(
+        description="Tool for the host of a REX team. Use full session and block IDs"
+    )
     commands = cli.add_subparsers(dest="command", required=True)
     for name, help_text in [
-        ("doctor", "列出本机 CLI 和 REX 能力，核实指定目标"),
-        ("list", "列出当前项目和主机的批次"),
-        ("resume", "核对现场，生成恢复清单，不改动批次和终端"),
-        ("create", "从标准输入读取 JSON 计划并建批次"),
-        ("launch", "新建或绑定终端，生成工单"),
-        ("adopt", "补登记创建中断的终端，或登记接手的主持人"),
-        ("probe", "检查前台进程、状态和输入框"),
-        ("schedule", "列出成员池可派任务和等待原因，加 --apply 才投递"),
-        ("dispatch", "仅投递一次已准备的工单"),
-        ("status", "收取回执，刷新索引"),
-        ("wait", "限时等待指定任务的回执，默认全部"),
-        ("watch", "等待回执，成员受阻或退出时提前返回"),
-        ("handover", "成员确认退出后，把未完成的任务交给替补"),
-        ("integrate", "登记主持人对整批结果的集成验收"),
-        ("mark", "记录接单、待收或人工验收结论"),
-        ("revise", "创建下一轮工单，不覆盖前轮"),
-        ("close", "交付后关闭已确认可收回的终端"),
-        ("report", "生成 Markdown 汇总 report.md"),
-        ("archive", "登记归档结论，保留全部文件和终端"),
+        ("doctor", "list local CLIs and what REX supports, and check a target"),
+        ("list", "list the batches of this project and machine"),
+        ("resume", "check the panes and list how to continue, changing nothing"),
+        ("create", "create a batch from a JSON plan on standard input"),
+        ("launch", "open or bind a pane and write its ticket"),
+        ("adopt", "register a pane whose launch was interrupted, or a new host"),
+        ("probe", "check the foreground process, status and input box"),
+        ("schedule", "list which pool tasks can go out and why others wait, sent only with --apply"),
+        ("dispatch", "send a prepared ticket, once"),
+        ("status", "collect replies and refresh the index"),
+        ("wait", "wait a limited time for the replies of the given tasks, all by default"),
+        ("watch", "wait for replies, returning early when a member is stuck or gone"),
+        ("handover", "give an unfinished task to a replacement once its member is known to have stopped"),
+        ("integrate", "record the host's own check of the whole batch"),
+        ("mark", "record that a ticket was taken on, is overdue, or how it was judged"),
+        ("revise", "write the ticket of the next round, keeping earlier ones"),
+        ("close", "close a pane that is confirmed to be free after delivery"),
+        ("report", "write a Markdown summary, report.md"),
+        ("archive", "record the batch as archived, keeping all files and panes"),
     ]:
         p = commands.add_parser(name, help=help_text)
         if name in ("doctor", "create"):
-            p.add_argument("-S", "--server", help="REX 目标主机，需要共享同一路径")
+            p.add_argument("-S", "--server", help="REX host, which has to share the same paths")
             p.add_argument("-s", "--session", required=name == "create")
-            p.add_argument("-b", "--host", help="已确认的主持人 block")
+            p.add_argument("-b", "--host", help="block of the host, once confirmed")
         elif name == "list":
-            p.add_argument("-S", "--server", help="REX 目标主机，默认本机")
-            p.add_argument("--all", action="store_true", help="包含已归档批次和全部旧版批次")
+            p.add_argument("-S", "--server", help="REX host, this machine by default")
+            p.add_argument(
+                "--all",
+                action="store_true",
+                help="include archived batches and all batches from old versions",
+            )
         else:
             p.add_argument("batch", type=Path)
             if name not in ("status", "resume", "report", "archive", "schedule"):
@@ -66,41 +72,67 @@ def arguments():
         if name in ("create", "list"):
             p.add_argument("--project", type=Path, default=Path.cwd())
         if name == "status":
-            p.add_argument("--live", action="store_true", help="同时只读查询每个成员的终端")
+            p.add_argument("--live", action="store_true", help="also look at every member's pane, read only")
         if name == "watch":
-            p.add_argument("--all", action="store_true", help="等全部回执，默认收到任一份就返回")
-            p.add_argument("--receipts", action="store_true", help="只看回执，不因弹窗或退出提前返回")
-        if name == "adopt":
-            p.add_argument("--missing", action="store_true", help="确认终端不存在，退回待启动")
-            p.add_argument("--host", help="登记接手主持人的完整 block ID，保留原记录")
-        if name == "schedule":
-            p.add_argument("--apply", action="store_true", help="登记分配并投递，每轮最多一次")
-            p.add_argument("--timeout", type=float, default=15, help="等成员收尾、回到空闲的秒数")
             p.add_argument(
-                "--checked", action="append", help="已核实为空输入框的成员，写作 M01=画面指纹，可重复"
+                "--all", action="store_true", help="wait for all replies instead of returning on the first"
+            )
+            p.add_argument(
+                "--receipts", action="store_true", help="only look at replies, ignoring dialogs and exits"
+            )
+        if name == "adopt":
+            p.add_argument(
+                "--missing",
+                action="store_true",
+                help="confirm that the pane does not exist and return to not started",
+            )
+            p.add_argument("--host", help="full block ID of the new host, the old one stays on record")
+        if name == "schedule":
+            p.add_argument("--apply", action="store_true", help="assign and send, at most once per round")
+            p.add_argument(
+                "--timeout", type=float, default=15, help="seconds to wait for members to finish up"
+            )
+            p.add_argument(
+                "--checked",
+                action="append",
+                help="a member whose input box you checked to be empty, as M01=fingerprint, repeatable",
             )
         if name == "archive":
-            p.add_argument("--note", required=True, help="归档结论")
+            p.add_argument("--note", required=True, help="outcome to put on record")
         if name == "launch":
             p.add_argument("--interactive", action="store_true")
-            p.add_argument("--arg", action="append", default=[], help="已核实的模型参数，逐个传 --arg=值")
+            p.add_argument(
+                "--arg", action="append", default=[], help="a verified CLI option, one per --arg=value"
+            )
         if name == "probe":
-            p.add_argument("--no-trust", action="store_true", help="不自动确认启动时的目录信任弹窗")
-            p.add_argument("--show", action="store_true", help="显示待人工核实的画面，注意隐私")
+            p.add_argument(
+                "--no-trust", action="store_true", help="do not answer the folder trust dialog at startup"
+            )
+            p.add_argument(
+                "--show",
+                action="store_true",
+                help="print a screen that needs a person to check it, which may hold private text",
+            )
         if name in ("probe", "wait", "watch"):
             p.add_argument("--timeout", type=float, default=0 if name == "probe" else 100)
         if name in ("dispatch", "close"):
-            p.add_argument("--checked", help="主持人已核实特殊空输入框的画面指纹")
+            p.add_argument(
+                "--checked", help="fingerprint of a screen whose input box the host checked to be empty"
+            )
         if name == "mark":
             p.add_argument("state", choices=("received", "pending", "accepted", "failed", "dropped"))
             p.add_argument("--note", required=True)
         if name == "handover":
-            p.add_argument("--note", required=True, help="退出原因和核对结果")
-            p.add_argument("--to", help="指定替补成员，默认由 schedule 选")
-            p.add_argument("--stopped", action="store_true", help="用户已确认原成员的后台会话停止")
+            p.add_argument("--note", required=True, help="why the member left and what you checked")
+            p.add_argument("--to", help="the replacement, chosen by schedule by default")
+            p.add_argument(
+                "--stopped",
+                action="store_true",
+                help="the user confirmed that the old member's session has stopped",
+            )
         if name == "integrate":
             p.add_argument("--result", required=True, choices=("passed", "failed"))
-            p.add_argument("--note", required=True, help="检查命令和结果")
+            p.add_argument("--note", required=True, help="commands you ran and their results")
         if name == "revise":
             p.add_argument("--instruction", required=True)
         if name == "close":
@@ -108,14 +140,14 @@ def arguments():
                 "--released",
                 required=True,
                 action="store_true",
-                help="已交付、无人接管、无未保存输入且无保留要求",
+                help="delivered, not taken over, nothing typed and not to be kept",
             )
     return cli.parse_args()
 
 
 def probe_until_ready(args):
     # Don't hold the batch lock while a slow CLI starts. Other members can proceed.
-    require(0 <= args.timeout < float("inf"), "超时参数无效")
+    require(0 <= args.timeout < float("inf"), "invalid timeout")
     end = time.monotonic() + args.timeout
     rex = calm = None
     while True:
@@ -144,7 +176,10 @@ def interrupted(number, _):
 def take_over(rex, root, data, host):
     """Register a new host pane. The old identity stays on record."""
     rex.target(host)
-    require(all(t.get("block") != host for t in batch.holders(data).values()), "成员终端不能当主持人")
+    require(
+        all(t.get("block") != host for t in batch.holders(data).values()),
+        "a member's pane cannot be the host",
+    )
     if host != data["host"]:
         old = {"host": data["host"], "until": batch.now().isoformat(timespec="seconds")}
         data.setdefault("previous_hosts", []).append(old)
@@ -170,9 +205,9 @@ def execute(args):
     if command == "status" and args.live:
         return live.status(args.batch)
     if command == "adopt":
-        require(bool(args.task) != bool(args.host), "指定任务编号，或用 --host 登记主持人，二选一")
+        require(bool(args.task) != bool(args.host), "give either a task ID or --host, not both")
         with batch.locked(args.batch) as (root, data):
-            require(not data.get("archived"), "批次已归档")
+            require(not data.get("archived"), "the batch is archived")
             rex = terminal.Rex(data["server"], data["session"])
             if args.host:
                 return take_over(rex, root, data, args.host)
@@ -182,7 +217,7 @@ def execute(args):
         if command == "doctor":
             return rex.doctor(args.host)
         project = args.project.resolve(strict=True)
-        require(project.is_dir(), "项目目录不存在")
+        require(project.is_dir(), "the project folder does not exist")
         data = pool.prepare(json.load(sys.stdin), project, args.host)
         data.update(server=args.server, session=args.session, original_label=rex.inspect(), host=args.host)
         if args.host:
@@ -205,17 +240,22 @@ def execute(args):
         return probe_until_ready(args)
     with batch.locked(args.batch) as (root, data):
         if command == "integrate":
-            require("members" in data and not data.get("archived"), "只登记未归档的成员池批次")
+            require(
+                "members" in data and not data.get("archived"), "only for a pool batch that is not archived"
+            )
             return pool.integrate(root, data, args.result, args.note, args.task)
         ident = args.task
-        require(command == "close" or not data.get("archived"), "批次已归档，只能查询、报告或关闭终端")
+        require(
+            command == "close" or not data.get("archived"),
+            "the batch is archived, so it can only be queried, reported on or have its panes closed",
+        )
         if ident in data.get("members", {}):
-            require(command in ("launch", "close"), f"{command} 需要任务编号")
+            require(command in ("launch", "close"), f"{command} needs a task ID")
             rex = terminal.Rex(data["server"], data["session"])
             if command == "launch":
                 return terminal.launch(rex, root, data, ident, args.arg, args.interactive)
             return terminal.close(rex, root, data, ident, args.checked)
-        require(ident in data["tasks"], f"批次中没有任务 {ident}")
+        require(ident in data["tasks"], f"the batch has no task {ident}")
         task = data["tasks"][ident]
         before = copy.deepcopy(task)
         monitor.receive(root, data, ident)
@@ -232,17 +272,21 @@ def execute(args):
             require(
                 task["state"] in allowed[args.state]
                 and (task["state"] != "review" or before["state"] == "review"),
-                "状态不符或刚收到回执，请先 status 并独立复核",
+                "wrong state, or the reply only just arrived. Run status and review it yourself first",
             )
             owed = pool.outstanding(data, ident) if args.state == "accepted" else []
-            require(not owed, f"先完成对当前版本的交叉审查 {owed}")
+            require(not owed, f"finish the review of the current version first {owed}")
             if args.state == "accepted":
                 # What gets accepted must be what was handed in and, for a review, what was read.
                 for name in filter(None, (ident, task.get("review_of"))):
                     target = data["tasks"][name]
                     if name == ident or target["round"] == task["reviewed"]["round"]:
                         moved = changes.drift(root, name, target)
-                        require(not moved, f"{name} 交付后文件又被改动 {moved[:10]}，恢复原样或重新交付")
+                        require(
+                            not moved,
+                            f"{name} files were changed after delivery "
+                            f"{moved[:10]}. Restore them or deliver again",
+                        )
             task.update(state=args.state, note=batch.one_line(args.note))
             if args.state != "pending" and args.state not in task.get("times", {}):
                 batch.stamp(task, args.state)
@@ -254,9 +298,9 @@ def execute(args):
             batch.revise(root, data, ident, args.instruction)
         elif command == "handover":
             rex = terminal.Rex(data["server"], data["session"])
-            require("members" in data, "固定分工的批次没有替补，请用户决定")
+            require("members" in data, "a batch with fixed tasks has no replacements, ask the user to decide")
             owner = task.get("member") or task.get("pinned")
-            require(owner, "任务尚未分配，直接用 schedule")
+            require(owner, "the task has no member yet, just use schedule")
             pane = task if task.get("block") else data["members"][owner]
             terminal.confirm_stopped(rex, data, pane, owner, args.stopped)
             return pool.transfer(root, data, ident, args.note, args.to)

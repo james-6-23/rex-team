@@ -34,7 +34,7 @@ class Rex:
         binary = shutil.which("rex")
         if not binary and os.getenv("REX_BIN_DIR"):
             binary = shutil.which(str(Path(os.environ["REX_BIN_DIR"]) / "rex"))
-        require(binary, "找不到 rex")
+        require(binary, "cannot find rex")
         self.base = [binary, "--autostart=false"] + (["-S", server] if server else [])
 
     def run(self, *args):
@@ -47,7 +47,7 @@ class Rex:
             stdin=subprocess.DEVNULL,
         )
         if p.returncode:
-            raise RuntimeError(p.stderr.strip() or f"rex {args[0]} 返回 {p.returncode}")
+            raise RuntimeError(p.stderr.strip() or f"rex {args[0]} returned {p.returncode}")
         return p.stdout
 
     def json(self, *args):
@@ -70,7 +70,7 @@ class Rex:
 
     def inspect(self):
         session = self.json("session", "inspect", self.session, "--json")
-        require(session["session_id"] == self.session, "请使用完整的 session ID")
+        require(session["session_id"] == self.session, "use the full session ID")
         return session.get("label", "")
 
     def blocks(self):
@@ -85,7 +85,7 @@ class Rex:
         row = self.blocks().get(block)
         require(
             row and row.get("window_id") and row["creator_name"] == "com.superlogical.terminal",
-            f"找不到指定会话内的终端，请核实完整 ID {block}",
+            f"no such pane in this session, check the full ID {block}",
             "gone",
         )
         return row
@@ -152,7 +152,7 @@ class Rex:
                 for kind in (("here", "shared") if host else ("shared",))
             }
         else:
-            require(not host, "-b 必须与 -s 一起使用")
+            require(not host, "-b needs -s")
             result["sessions"] = self.json("ls", "--json")["sessions"]
         return result
 
@@ -213,14 +213,14 @@ def retitle(rex, root, data, ident):
     title = pane_title(data, ident)
     allowed = (task["label"], title)
     label = rex.target(task["block"]).get("label")
-    require(label in allowed, "新终端标签不符")
+    require(label in allowed, "the new pane has an unexpected name")
     if label != title:
         try:
             rex.run("block", "rename", "-s", rex.session, task["block"], title)
         except (RuntimeError, subprocess.TimeoutExpired):
             pass  # Only cosmetic. Keep whichever name the pane ended up with.
         label = rex.target(task["block"]).get("label")
-        require(label in allowed, "新终端标签不符")
+        require(label in allowed, "the new pane has an unexpected name")
     task["label"] = label
     save(root, data)
 
@@ -235,23 +235,32 @@ def shared_anchor(data, task, existing):
 
 def launch(rex, root, data, ident, cli_args, interactive):
     task = holder(data, ident)
-    require(ident in holders(data), "成员池的任务由 schedule 分配，只启动成员编号")
-    require(task["state"] == "planned", "已尝试创建，先核实索引和现场，不要重复启动")
+    require(ident in holders(data), "schedule hands out the tasks of a pool, so launch members by member ID")
+    require(
+        task["state"] == "planned",
+        "already launched once. Check the index and the panes, do not launch again",
+    )
     label = pane_label(root, ident)
     existing = rex.blocks()
     if task["reuse"]:
         block = task["reuse"]
-        require(not cli_args and not interactive, "复用时不可传启动参数")
+        require(not cli_args and not interactive, "a reused pane takes no launch options")
         rex.target(block)
-        require(all(t.get("block") != block for t in holders(data).values()), "成员 block 已占用")
+        require(
+            all(t.get("block") != block for t in holders(data).values()),
+            "another member already has this block",
+        )
     else:
-        require(not any(b.get("label") == label for b in existing.values()), "同名终端已存在")
+        require(
+            not any(b.get("label") == label for b in existing.values()),
+            "a pane with this name already exists",
+        )
         anchor = None
         if data["layout"] == "here":
             anchor = data["host"]
         elif data["layout"] == "shared":
             anchor, first = shared_anchor(data, task, existing)
-            require(anchor or first, "请先创建新 tab 的首位成员")
+            require(anchor or first, "launch the first member of the new tab first")
         if anchor:
             rex.target(anchor)
         args = ["split" if anchor else "run", "-s", rex.session]
@@ -276,7 +285,10 @@ def launch(rex, root, data, ident, cli_args, interactive):
         save(root, data)
         result = rex.json(*args, *cli_args)
         (block,) = result["block_ids"]
-        require(block not in existing and block != anchor, "创建结果异常，勿重试")
+        require(
+            block not in existing and block != anchor,
+            "unexpected result when creating the pane, do not retry",
+        )
     task.update(block=block, created=not task["reuse"], state="binding")
     save(root, data)
     return bind(rex, root, data, ident)
@@ -301,24 +313,30 @@ def adopt(rex, root, data, ident, missing):
     """Finish registering an interrupted launch. Creates no pane and presses no key."""
     task = holder(data, ident)
     member = ident in data.get("members", {})
-    require(member or "members" not in data, "成员池按成员编号登记终端")
+    require(member or "members" not in data, "a pool registers panes by member ID")
     label = pane_label(root, ident)
     if missing:
         if member:
             busy = [i for i, t in data["tasks"].items() if t.get("member") == ident and "receipt" not in t]
-            require(not busy, f"成员仍有未交回的任务 {busy}，不能重新启动")
+            require(not busy, f"the member still has undelivered tasks {busy}, so it cannot be started again")
             startable = task["state"] in ("launching", "binding", "open")
         else:
             startable = task["state"] in ("launching", "binding", "prepared") and task["round"] == 1
-        require(startable and not task["reuse"], "只有本批新建、没有在途工单的成员可以退回待启动")
+        require(
+            startable and not task["reuse"],
+            "only a member this batch opened, with no ticket out, can go back to not started",
+        )
         started = task.get("times", {}).get("launching")
-        require(not started or (now() - when(started)).total_seconds() >= 30, "刚发起创建，请稍后再核对")
+        require(
+            not started or (now() - when(started)).total_seconds() >= 30,
+            "the launch was only just requested, check again shortly",
+        )
         found = [
             b["block_id"]
             for b in rex.everywhere()
             if b.get("label") == label or b["block_id"] == task.get("block")
         ]
-        require(not found, f"终端仍存在，不能重新启动 {found}")
+        require(not found, f"the pane still exists, so it cannot be started again {found}")
         if task.get("block"):
             task.setdefault("abandoned", []).append(task["block"])
         for field in ("block", "created", "window", "pid", "label", "ticket", "attached", "slot", "cleared"):
@@ -326,16 +344,24 @@ def adopt(rex, root, data, ident, missing):
         task.update(state="planned", trust_actions=[])
         save(root, data)
         return {"state": "planned"}
-    require(task["state"] in ("launching", "binding"), "只补登记创建中断的任务")
+    require(
+        task["state"] in ("launching", "binding"), "only an interrupted launch can be registered this way"
+    )
     if "block" not in task:
         found = [b["block_id"] for b in rex.everywhere() if b.get("label") == label]
-        require(len(found) == 1, f"标签 {label} 匹配到 {len(found)} 个终端，保留现场并人工核对 {found}")
-        require(all(t.get("block") != found[0] for t in holders(data).values()), "成员 block 已占用")
+        require(
+            len(found) == 1,
+            f"{len(found)} panes are named {label}. Leave them alone and check by hand {found}",
+        )
+        require(
+            all(t.get("block") != found[0] for t in holders(data).values()),
+            "another member already has this block",
+        )
         task.update(block=found[0], created=True, label=label)
     row = rex.target(task["block"])
     # The launch may have stopped right after the pane got its readable name.
     allowed = (task["label"], pane_title(data, ident)) if task["created"] else (row.get("label"),)
-    require(row.get("label") in allowed, "新终端标签不符")
+    require(row.get("label") in allowed, "the new pane has an unexpected name")
     # Raises when the pane was replaced, exited or runs in another directory.
     identity(rex, {**task, "window": row["window_id"], "label": row.get("label")})
     task["state"] = "binding"
@@ -344,14 +370,20 @@ def adopt(rex, root, data, ident, missing):
 
 def confirm_stopped(rex, data, item, member, vouched):
     """Refuse unless the pane is gone everywhere and nothing can still be working behind it."""
-    require(item.get("block"), "没有登记过终端")
+    require(item.get("block"), "no pane was ever registered")
     found = [b for b in rex.everywhere() if b["block_id"] == item["block"]]
-    require(not found, "成员终端仍存在，不能确认已停止。请用户核实并关闭后再交接", "alive")
+    require(
+        not found,
+        "the member's pane still exists, so it may still be working. "
+        "Ask the user to check and close it first",
+        "alive",
+    )
     if vouched:
         return
     require(
         data["members"][member].get("attached"),
-        f"{item['agent']} 关闭终端后可能仍在后台工作。请用户确认其后台会话已停止，再加 --stopped",
+        f"{item['agent']} may keep working in the background after its pane closes. "
+        "Ask the user to confirm that its session has stopped, then add --stopped",
     )
     if data["server"] or not item.get("pid"):
         return
@@ -361,7 +393,10 @@ def confirm_stopped(rex, data, item, member, vouched):
         return
     except PermissionError:
         pass
-    raise ValueError(f"成员进程 {item['pid']} 仍在运行，稍后重试，或由用户确认已停止后加 --stopped")
+    raise ValueError(
+        f"member process {item['pid']} is still running. Try again shortly, or add --stopped once the user "
+        "confirms it has stopped"
+    )
 
 
 def matches(fg, agent):
@@ -381,18 +416,18 @@ def identity(rex, task):
     row = rex.target(block)
     require(
         row["window_id"] == task["window"] and (not task["created"] or row.get("label") == task["label"]),
-        "终端已移动或更名",
+        "the pane was moved or renamed",
         "moved",
     )
     process = rex.call(block, "process")
-    require(process.get("last_exit") is None, "成员进程已退出", "gone")
+    require(process.get("last_exit") is None, "the member's process exited", "gone")
     fg = process.get("foreground") or {}
     if not fg or not matches(fg, task["agent"]):
-        require("pid" not in task, "前台进程已切换", "replaced")
+        require("pid" not in task, "another process is in the foreground", "replaced")
         return None
     here = fg.get("cwd") and Path(fg["cwd"]).resolve() == Path(task["project"])
-    require(here, "成员工作目录不符", "replaced")
-    require(fg["pid"] == task.get("pid", fg["pid"]), "成员进程已更换", "replaced")
+    require(here, "the member is in another folder", "replaced")
+    require(fg["pid"] == task.get("pid", fg["pid"]), "the member's process was replaced", "replaced")
     return fg
 
 
@@ -429,7 +464,9 @@ STARTS = {
     "codex": "Ask Codex to do anything",
     "agy": "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
 }
-UNREADABLE = "未识别空输入框"
+BUSY = "the member is busy"
+EMPTY = "empty input box"
+UNREADABLE = "no empty input box recognised"
 # How long a screen has to stand still when its CLI reports no status. Spinners and timers move.
 STILL = 1.2
 RULE = re.compile(r"^\s*[─━]{10}")
@@ -438,7 +475,7 @@ SPINNER = re.compile(r"^[\u2801-\u28ff]\s+\w")
 # Rex answers to a program asking for its status protocol and version. When they arrive while a CLI
 # is still starting, it may take them for typing.
 ECHO = re.compile(r"\]?7501;\?:states=[a-z,]+(?::kinds=[a-z,]+)?(?:P?>\|rex[\w.]+)?|P?>\|rex\d[\w.]*")
-LEFTOVER = "输入框残留终端应答"
+LEFTOVER = "terminal answers left in the input box"
 
 
 def trust_dialog(text):
@@ -578,21 +615,21 @@ def classify(text, records, agent, active, hint=None):
     states_seen = {r["state"] for r in records}
     kinds = {r.get("kind") for r in records}
     if "error" in states_seen:
-        return "failed", "程序报告错误"
+        return "failed", "the program reports an error"
     if kinds & {"auth", "question"}:
-        return "blocked", "等待用户处理"
+        return "blocked", "waiting for the user"
     if "working" in states_seen and "blocked" in states_seen:
-        return "blocked", "存在待处理的子任务"
+        return "blocked", "a subtask is waiting for someone"
     if "working" in states_seen:
-        return "starting", "成员忙碌"
+        return "starting", BUSY
     # A live "blocked" report also proves the dialog is current when history can't be excluded.
     action = trust_dialog(text)[0]
     if action and states_seen <= {"blocked"} and (active or states_seen):
         return "blocked", action
     if "blocked" in states_seen or "permission" in kinds:
-        return "blocked", "等待用户处理"
+        return "blocked", "waiting for the user"
     if not states_seen and busy(text):
-        return "starting", "成员忙碌"
+        return "starting", BUSY
     content = composer(text, agent)
     if content and ECHO.fullmatch(squash(content)):
         return "starting", LEFTOVER
@@ -600,14 +637,14 @@ def classify(text, records, agent, active, hint=None):
     if content and (hint or (hint is None and agent != "claude" and known_hint(content, agent))):
         content = ""
     if content == "" and states_seen:
-        return "ready", "空输入框"
+        return "ready", EMPTY
     tail = "\n".join([s.strip() for s in text.splitlines() if s.strip()][-8:])
     if DANGER.search(tail):
-        return "blocked", "需核对授权或登录画面"
+        return "blocked", "check the permission or login screen"
     if content == "":
-        return "ready", "空输入框"
+        return "ready", EMPTY
     if action or any(DIALOG.search(s) for s in tail.splitlines()):
-        return "blocked", "需人工核对当前弹窗"
+        return "blocked", "check the current dialog by hand"
     return "starting", UNREADABLE
 
 
@@ -620,7 +657,7 @@ def moving(before, after):
 def observe(rex, task):
     fg = identity(rex, task)
     if not fg:
-        return {"state": "starting", "reason": "等待预期 CLI 启动"}
+        return {"state": "starting", "reason": "waiting for the expected CLI to start"}
     block = task["block"]
     # Read status after the screen. Startup wrappers can exec a new program under
     # the same PID while these separate CLI queries are in flight.
@@ -633,10 +670,10 @@ def observe(rex, task):
         # Nothing vouches for the empty box, and an unknown spinner looks like any other text.
         time.sleep(STILL)
         if moving(text, rex.screen(block)[0]):
-            state, reason = "starting", "成员忙碌"
+            state, reason = "starting", BUSY
     current = identity(rex, task)
     if not current or (current["pid"], current["name"]) != (fg["pid"], fg["name"]):
-        return {"state": "starting", "reason": "前台程序正在切换，需重新检查"}
+        return {"state": "starting", "reason": "the foreground program is changing, check again"}
     task.setdefault("pid", fg["pid"])
     fingerprint = hashlib.sha256(f"{block}\n{fg['pid']}\n{text}".encode()).hexdigest()
     return {
@@ -670,37 +707,42 @@ def clear_leftover(rex, root, data, task, result):
     if not (hidden or result["reason"] == LEFTOVER) or done >= 3 or not starting_up(data, task):
         return result
     if observe(rex, task)["reason"] != result["reason"]:
-        return dict(result, state="starting", reason="画面已变化，请重新检查")
+        return dict(result, state="starting", reason="the screen changed, check again")
     task["cleared"] = done + 1
     save(root, data)
     rex.run("send-key", "-s", rex.session, "-b", task["block"], *["backspace"] * 120)
-    return dict(result, state="starting", reason="已清理输入框，等待刷新")
+    return dict(result, state="starting", reason="cleared the input box, waiting for it to redraw")
 
 
 def accept_trust(rex, root, data, task, result, trust):
     """Press one key per distinct dialog screen. The caller polls again for the outcome."""
     action, dialog = trust_dialog(result["screen"])
     if not (trust and starting_up(data, task) and task["agent"] in AGENTS):
-        return dict(result, reason="目录信任弹窗需用户处理")
+        return dict(result, reason="the user has to answer the folder trust dialog")
     seen = hashlib.sha256(dialog.encode()).hexdigest()
     done = task["trust_actions"]
     if any(isinstance(a, dict) and a["dialog"] == seen for a in done):
-        return dict(result, state="starting", reason="已选择信任，等待弹窗关闭")
+        return dict(
+            result, state="starting", reason="chose to trust the folder, waiting for the dialog to close"
+        )
     if len(done) >= 10:
-        return dict(result, reason="信任弹窗过多，需人工核对")
+        return dict(result, reason="too many trust dialogs, check by hand")
     # Recheck immediately and record the attempt before typing, even on timeout.
     if trust_dialog(observe(rex, task).get("screen", "")) != (action, dialog):
-        return dict(result, state="starting", reason="画面已变化，请重新检查")
+        return dict(result, state="starting", reason="the screen changed, check again")
     done.append({"action": action, "dialog": seen})
     save(root, data)
     rex.run("send" if action == "y" else "send-key", "-s", rex.session, "-b", task["block"], action)
-    return dict(result, state="starting", reason="已选择信任，等待弹窗关闭")
+    return dict(result, state="starting", reason="chose to trust the folder, waiting for the dialog to close")
 
 
 def probe(rex, root, data, ident, trust, show):
     task = holder(data, ident)
     open_member = task["state"] == "open"
-    require(("ticket" in task or open_member) and not task.get("closed"), "尚未绑定或已关闭")
+    require(
+        ("ticket" in task or open_member) and not task.get("closed"),
+        "the pane is not registered yet, or already closed",
+    )
     if not open_member:
         verify_ticket(root, ident, task)
     previous_pid = task.get("pid")
@@ -728,10 +770,10 @@ def vouchable(result):
 def check_ready(rex, task, checked=None):
     result = observe(rex, task)
     if checked:
-        require(result.get("fingerprint") == checked, "画面已变化，需重新核实")
+        require(result.get("fingerprint") == checked, "the screen changed, check it again")
         if vouchable(result):
             return
-    require(result["state"] == "ready", f"未就绪 {result['reason']}")
+    require(result["state"] == "ready", f"not ready, {result['reason']}")
 
 
 def poll(rex, task, done, seconds):
@@ -744,7 +786,7 @@ def poll(rex, task, done, seconds):
 
 
 def ticket_message(path, key):
-    return f"[rex-task] {key} 请读取并执行工单，按约定写回执 {path}"
+    return f"[rex-task] {key} Follow this ticket and write the reply it asks for {path}"
 
 
 def unsent(result, task, message):
@@ -764,14 +806,15 @@ def press_enter(rex, task, message, target):
 
     require(
         waiting(poll(rex, task, waiting, 5)),
-        "输入框内容与工单不一致，已停在 sending，核对画面与回执，切勿重发正文",
+        "the input box does not match the ticket. Left at sending. Check the screen and the reply, "
+        "never send the text again",
     )
     for _ in range(2):
         # Some CLIs swallow an Enter that arrives while the paste is still settling.
         rex.run("send-key", *target, "enter")
         if not waiting(poll(rex, task, lambda r: not waiting(r), 3)):
             return
-    raise ValueError("工单仍在输入框，已停在 sending，请人工核对")
+    raise ValueError("the ticket is still in the input box. Left at sending, check by hand")
 
 
 def press_enter_checked(rex, task, message, target, acknowledged):
@@ -782,22 +825,30 @@ def press_enter_checked(rex, task, message, target, acknowledged):
 
     def waiting(result):
         shown = re.sub("[│┃]", "", squash("\n".join(result.get("screen", "").splitlines()[-40:])))
-        calm = result["reason"] != "成员忙碌" and set(result.get("reported", [])) <= {"idle", "done"}
+        calm = result["reason"] != BUSY and set(result.get("reported", [])) <= {"idle", "done"}
         return calm and squash(message) in shown and not acknowledged.exists()
 
-    require(waiting(poll(rex, task, waiting, 5)), "画面上没有完整的工单，已停在 sending，核对后再处理")
+    require(
+        waiting(poll(rex, task, waiting, 5)), "the full ticket is not on screen. Left at sending, check first"
+    )
     for _ in range(2):
         rex.run("send-key", *target, "enter")
         if not waiting(poll(rex, task, lambda r: not waiting(r), 3)):
             return
-    raise ValueError("看不出工单是否已提交，已停在 sending，请核对画面与回执，切勿重发正文")
+    raise ValueError(
+        "cannot tell whether the ticket was submitted. Left at sending. Check the screen and the reply, "
+        "never send the text again"
+    )
 
 
 def dispatch(rex, root, data, ident, checked):
     task = data["tasks"][ident]
-    require(task["state"] in ("prepared", "sending") and not task.get("closed"), "没有待投递工单，勿重复发送")
+    require(
+        task["state"] in ("prepared", "sending") and not task.get("closed"),
+        "no ticket is waiting to be sent, do not send twice",
+    )
     path, key = verify_ticket(root, ident, task)
-    require(not os.path.lexists(path.with_name("reply.md")), "回执已存在，禁止重发")
+    require(not os.path.lexists(path.with_name("reply.md")), "a reply already exists, do not send again")
     message = ticket_message(path, key)
     target = ["-s", rex.session, "-b", task["block"]]
 
@@ -819,7 +870,7 @@ def dispatch(rex, root, data, ident, checked):
     else:
         # An earlier attempt stopped before Enter. Finish it without retyping.
         if checked:
-            require(observe(rex, task).get("fingerprint") == checked, "画面已变化，需重新核实")
+            require(observe(rex, task).get("fingerprint") == checked, "the screen changed, check it again")
         submit_typed()
     task["state"] = "sent"
     stamp(task, "sent")
@@ -831,21 +882,21 @@ def close(rex, root, data, ident, checked):
     task = holder(data, ident)
     owned = []
     if "members" in data:
-        require(ident in data["members"], "成员池按成员编号关闭终端")
+        require(ident in data["members"], "a pool closes panes by member ID")
         owned = [t for t in data["tasks"].values() if t.get("member") == ident or t.get("pinned") == ident]
         left = [t["state"] for t in owned if t["state"] not in ("accepted", "dropped")]
-        require(not left, f"该成员还有未验收或待返工的任务 {left}")
+        require(not left, f"this member still has tasks to accept or rework {left}")
     require(
         task.get("created")
         and task["state"] in ("accepted", "open")
         and not task.get("closed")
         and task["block"] != data["host"]
         and task.get("pid"),
-        "仅关闭本批新建且已验收的成员终端",
+        "only a pane opened by this batch, whose work is accepted, can be closed",
     )
     check_ready(rex, task, checked)
     rex.run("block", "close", "-s", rex.session, task["block"])
-    require(task["block"] not in rex.blocks(), "终端仍存在，请核对现场")
+    require(task["block"] not in rex.blocks(), "the pane is still there, check it")
     for item in [task, *(t for t in owned if t.get("block") == task["block"])]:
         item["closed"] = True
         stamp(item, "closed")

@@ -28,9 +28,9 @@ def view_of(data, checked):
 def parse_checked(items, data, apply):
     """Turn M01=fingerprint pairs into a table."""
     pairs = [item.partition("=") for item in items or []]
-    require(not pairs or apply, "--checked 只能与 --apply 一起使用")
+    require(not pairs or apply, "--checked only works together with --apply")
     for name, _, seen in pairs:
-        require(name in data["members"] and seen, "--checked 的格式为 成员编号=画面指纹")
+        require(name in data["members"] and seen, "write --checked as member=fingerprint")
     return {name: seen for name, _, seen in pairs}
 
 
@@ -45,31 +45,37 @@ def advice(data, ready, applied, views, waiting):
     ]
     stuck = [m for m, v in views.items() if v["terminal"] == "waiting" and not pool.current(data, m)]
     if stuck:
-        return f"成员有弹窗，先用 probe 逐个处理 {stuck}，再次 schedule"
+        return f"Members show a dialog. Handle each with probe first {stuck}, then run schedule again"
     if ready and not applied:
-        return "核对后加 --apply 投递"
+        return "Check the list, then add --apply to send"
     if all(s in pool.SETTLED for s in states.values()):
         last = pool.integration(data)
         if not last or not last["current"]:
-            return "全部任务已结束，按批次目标做集成检查，再用 integrate 登记结论"
+            return (
+                "All tasks are settled. Run an integration check against the goal of the batch, "
+                "then record the result with integrate"
+            )
         if last["result"] == "failed":
-            return f"集成未通过，用 revise 重新打开受影响的任务 {last['affected']}"
-        return "集成已通过，可以 report 和 archive"
+            return f"Integration failed. Reopen the affected tasks with revise {last['affected']}"
+        return "Integration passed. Run report and archive"
     if owed:
-        return f"被审任务已交回新版本，用 revise 让 {owed} 重新审查"
+        return f"A new version was delivered. Use revise to have {owed} review it again"
     if any(s in monitor.DELIVERED for s in states.values()):
-        return "用 watch 等待回执，收到后复核并再次 schedule"
+        return "Wait for replies with watch, review them, then run schedule again"
     unread = [m for m, v in views.items() if v.get("fingerprint") and not pool.current(data, m)]
     if unread:
         return (
-            f"认不出 {unread} 的输入框。用 probe --show 核实是空输入框后，"
-            "加 --apply --checked 成员编号=fingerprint 放行"
+            f"Cannot read the input box of {unread}. Check with probe --show that it is empty, "
+            "then vouch for it with --apply --checked member=fingerprint"
         )
     if settling(data, views, waiting):
-        return "成员还在收尾，终端空闲后再次 schedule"
+        return "Members are still finishing up. Run schedule again once their panes are idle"
     if any(s in pool.UNSETTLED for s in states.values()):
-        return "没有在途任务。先处理待审、失败或阻塞的任务，再次 schedule"
-    return "没有可派任务，按 waiting 中的原因处理"
+        return (
+            "Nothing is out with a member. Handle the tasks in review, "
+            "failed or blocked, then run schedule again"
+        )
+    return "Nothing can be sent. Handle the reasons listed under waiting"
 
 
 def hand_over(root, data, views):
@@ -79,7 +85,7 @@ def hand_over(root, data, views):
         if task["state"] != "prepared":
             continue
         try:
-            require(views.get(task["member"], {}).get("terminal") not in LOST, "成员终端已变化")
+            require(views.get(task["member"], {}).get("terminal") not in LOST, "the member's pane changed")
             pool.verify(root, data, ident)
         except (ValueError, OSError):
             # It was never typed, so giving it to someone else can't run it twice.
@@ -143,14 +149,16 @@ def settling(data, views, waiting):
 
 
 def schedule(directory, apply=False, timeout=0, checked=()):
-    require(0 <= timeout < float("inf"), "等待秒数必须是有限非负数")
+    require(0 <= timeout < float("inf"), "the timeout must be a finite number of seconds, zero or more")
     end = time.monotonic() + timeout
     sent, released, vouched = [], [], None
     while True:
         data, collected = monitor.scan(directory)
         root = batch.locate(directory)
-        require("members" in data, "该批次按固定分工创建，没有成员池")
-        require(not apply or not data.get("archived"), "批次已归档")
+        require(
+            "members" in data, "this batch gives each member one fixed task, so there is no pool to schedule"
+        )
+        require(not apply or not data.get("archived"), "the batch is archived")
         if vouched is None:
             vouched = parse_checked(checked, data, apply)
         views, errors = view_of(data, vouched), dict(collected["errors"])

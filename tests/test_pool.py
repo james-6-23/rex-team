@@ -110,24 +110,24 @@ class Planning(PoolCase):
             self.plan_pool(tasks, **extra)
 
     def test_bad_graphs_are_refused_before_launch(self):
-        self.refuse([task("T-01"), task("T-01")], "重复")
-        self.refuse([task("T-01", depends_on=["T-09"])], "不存在")
-        self.refuse([task("T-01", depends_on=["T-01"])], "自己")
-        self.refuse([task("T-01", depends_on=["T-02"]), task("T-02", depends_on=["T-01"])], "循环")
+        self.refuse([task("T-01"), task("T-01")], "duplicate")
+        self.refuse([task("T-01", depends_on=["T-09"])], "do not exist")
+        self.refuse([task("T-01", depends_on=["T-01"])], "itself")
+        self.refuse([task("T-01", depends_on=["T-02"]), task("T-02", depends_on=["T-01"])], "loop")
         # Reviewing needs the delivery, accepting needs the review, so neither may wait for acceptance.
-        self.refuse([task("T-01"), task("T-02", review_of="T-01", depends_on=["T-01"])], "循环")
+        self.refuse([task("T-01"), task("T-02", review_of="T-01", depends_on=["T-01"])], "loop")
         loop = [task("T-01"), task("T-02", depends_on=["T-01"])]
-        self.refuse([*loop, task("T-03", review_of="T-01", depends_on=["T-02"])], "循环")
-        self.refuse([task("T-01", eligible_members=["M09"])], "未知成员")
-        self.refuse([task("T-01"), task("T-02", review_of="T-01")], "作者以外", members=1)
+        self.refuse([*loop, task("T-03", review_of="T-01", depends_on=["T-02"])], "loop")
+        self.refuse([task("T-01", eligible_members=["M09"])], "unknown members")
+        self.refuse([task("T-01"), task("T-02", review_of="T-01")], "nobody but the author", members=1)
         alone = {"eligible_members": ["M01"]}
-        self.refuse([task("T-01", **alone), task("T-02", review_of="T-01", **alone)], "作者以外")
-        self.refuse([task("T-01"), task("T-02", review_of="T-01", writes=["x"])], "只读")
-        self.refuse([task("T-01")], "正整数", max_parallel=0)
+        self.refuse([task("T-01", **alone), task("T-02", review_of="T-01", **alone)], "nobody but the author")
+        self.refuse([task("T-01"), task("T-02", review_of="T-01", writes=["x"])], "read only")
+        self.refuse([task("T-01")], "positive integer", max_parallel=0)
         self.refuse([task("T-01", agent="claude")], "members")
         for path in ("../other", "/etc", "src/*.py"):
-            self.refuse([task("T-01", writes=[path])], "范围", max_parallel=1)
-        self.refuse([task("T-01")], "圆桌", mode="discussion")
+            self.refuse([task("T-01", writes=[path])], "reads and writes", max_parallel=1)
+        self.refuse([task("T-01")], "round table", mode="discussion")
 
     def test_pool_fields_need_members_and_plain_plans_are_unchanged(self):
         with self.assertRaisesRegex(ValueError, "members"):
@@ -180,14 +180,14 @@ class Scheduling(PoolCase):
         self.assertEqual(self.pairs(self.go()), [])
         self.deliver("T-01")
         waiting = self.go()["waiting"]
-        self.assertIn("等待 T-01 验收", waiting["T-02"][0]["message"])
+        self.assertIn("waiting for T-01 to be accepted", waiting["T-02"][0]["message"])
         self.mark("T-01")
         self.assertEqual(self.pairs(self.go()), [("T-02", "M01"), ("T-03", "M02")])
         # The back end is ready first, but its only possible reviewer is still writing.
         self.deliver("T-02")
         result = self.go()
         self.assertEqual(self.pairs(result), [])
-        self.assertIn("M02 正在处理 T-03", result["waiting"]["T-04"][0]["message"])
+        self.assertIn("M02 working on T-03", result["waiting"]["T-04"][0]["message"])
         self.deliver("T-03")
         self.assertEqual(self.pairs(self.go()), [("T-04", "M02"), ("T-05", "M01")])
         with self.assertRaisesRegex(ValueError, "T-04"):
@@ -203,14 +203,14 @@ class Scheduling(PoolCase):
         self.deliver("T-06")
         self.mark("T-06")
         result = self.go()
-        self.assertIn("集成检查", result["next"])
+        self.assertIn("integration check", result["next"])
         self.assertFalse(self.run_cli("report")["complete"])
         self.integrate("passed")
         self.assertIn("archive", self.go()["next"])
         self.assertEqual((result["progress"]["accepted"], len(self.sends())), (6, 6))
         report = self.run_cli("report")
         self.assertTrue(report["complete"])
-        self.assertIn("审查版本  T-02/r1", Path(report["report"]).read_text())
+        self.assertIn("Version reviewed  T-02/r1", Path(report["report"]).read_text())
         for name in ("M01", "M02"):
             self.work(name, busy=False)
             self.run_cli("close", task=name, checked=None)
@@ -233,7 +233,7 @@ class Scheduling(PoolCase):
         # Its author is still reviewing the front end.
         result = self.go()
         self.assertEqual(self.pairs(result), [])
-        self.assertIn("M01 正在处理 T-05", str(result["waiting"]["T-02"]))
+        self.assertIn("M01 working on T-05", str(result["waiting"]["T-02"]))
         self.deliver("T-05")
         self.mark("T-05")
         self.mark("T-03")  # The rejected half doesn't hold up the other one.
@@ -242,7 +242,7 @@ class Scheduling(PoolCase):
         with self.assertRaises(ValueError):
             self.run_cli("revise", task="T-05", instruction="没有新版本可审")
         self.deliver("T-02")
-        with self.assertRaisesRegex(ValueError, "交叉审查"):
+        with self.assertRaisesRegex(ValueError, "finish the review"):
             self.mark("T-02")
         self.assertIn("T-04", self.go()["next"])
         self.run_cli("revise", task="T-04", instruction="复验 T-02/r2")
@@ -254,7 +254,7 @@ class Scheduling(PoolCase):
         self.mark("T-02")
         self.assertEqual(self.go()["dispatched"][0]["task"], "T-06")
         report = Path(self.run_cli("report")["report"]).read_text()
-        for piece in ("T-02/r1", "T-02/r2", "第 2 轮  M01"):
+        for piece in ("T-02/r1", "T-02/r2", "Round 2  M01"):
             self.assertIn(piece, report)
 
     def test_failure_only_holds_up_its_own_dependants(self):
@@ -273,7 +273,7 @@ class Scheduling(PoolCase):
         self.make_pool([task("T-01", **same), task("T-02", **same)])
         self.assertEqual(self.pairs(self.go()), [("T-01", "M01")])
         self.deliver("T-01")
-        self.assertIn("写入范围重叠", str(self.go()["waiting"]["T-02"]))
+        self.assertIn("both write", str(self.go()["waiting"]["T-02"]))
         self.mark("T-01")
         self.assertEqual(self.go()["dispatched"][0]["task"], "T-02")
 
@@ -287,7 +287,7 @@ class Scheduling(PoolCase):
     def test_members_that_cannot_take_work(self):
         apart = [task(f"T-0{i}", writes=[f"p{i}"], reads=[]) for i in (1, 2)]
         self.make_pool(apart, launch=False)
-        self.assertIn("尚未启动", str(self.go()["waiting"]["T-01"]))
+        self.assertIn("not started yet", str(self.go()["waiting"]["T-01"]))
         self.run_cli("launch", task="M01", arg=[], interactive=False)
         self.pane("M01")["screen"] = "❯ 用户正在输入"
         self.assertEqual(self.pairs(self.go()), [])
@@ -324,7 +324,7 @@ class Scheduling(PoolCase):
     def test_waits_briefly_for_a_member_to_settle(self):
         self.make_pool([task("T-01")], members=1)
         self.work("M01")
-        self.assertIn("收尾", self.go()["next"])
+        self.assertIn("finishing up", self.go()["next"])
         with patch.object(schedule.time, "sleep", side_effect=lambda _: self.work("M01", busy=False)):
             self.assertEqual(self.pairs(self.go(timeout=5)), [("T-01", "M01")])
 
@@ -403,7 +403,7 @@ class Delivery(PoolCase):
         self.assertEqual(self.pairs(self.go()), [])
         plan = recover.resume(self.root)
         self.assertEqual(plan["members"]["M01"]["action"], "inspect")
-        with self.assertRaisesRegex(ValueError, "未交回"):
+        with self.assertRaisesRegex(ValueError, "undelivered"):
             self.run_cli("adopt", task="M01", missing=True, host=None)
         self.reply("T-01")
         monitor.wait(self.root, 0)
@@ -436,13 +436,13 @@ class Delivery(PoolCase):
         self.go()
         self.assertEqual(self.folder("T-02")[0], self.root / "members/M01/T-02/r1")
         text = (self.folder("T-02")[0] / "task.md").read_text()
-        for piece in ("声明的写入范围为 back", "members/M01/T-01/r1/reply.md", "T-02/r1"):
+        for piece in ("Declared writes: back", "members/M01/T-01/r1/reply.md", "T-02/r1"):
             self.assertIn(piece, text)
         self.deliver("T-02")
         self.deliver("T-03")
         self.go()
         text = (self.folder("T-04")[0] / "task.md").read_text()
-        for piece in ("审查对象为 T-02/r1，由 M01 完成", "声明的写入范围为 无", "声明的输入为 back"):
+        for piece in ("Review T-02/r1, done by M01", "Declared writes: none", "Declared inputs: back"):
             self.assertIn(piece, text)
 
     def test_commands_that_would_bypass_the_pool(self):
@@ -457,11 +457,11 @@ class Delivery(PoolCase):
                 self.run_cli(command, **kw)
         self.go()
         self.deliver("T-01")
-        with self.assertRaisesRegex(ValueError, "未验收"):
+        with self.assertRaisesRegex(ValueError, "to accept|not accepted"):
             self.run_cli("close", task="M01", checked=None)
         self.plan["tasks"] = [{"agent": "codex", "role": "开发", **task("T-01")}]
         self.make()
-        with self.assertRaisesRegex(ValueError, "固定分工"):
+        with self.assertRaisesRegex(ValueError, "fixed task"):
             self.run_cli("schedule", apply=False, timeout=0, checked=None)
 
     def test_unreadable_box_needs_the_host_to_vouch_for_that_screen(self):
@@ -474,7 +474,7 @@ class Delivery(PoolCase):
         with self.assertRaisesRegex(ValueError, "--apply"):
             self.go(apply=False, checked=["M01=x"])
         for wrong in ("M01", "M01=", "M09=x"):
-            with self.assertRaisesRegex(ValueError, "格式"):
+            with self.assertRaisesRegex(ValueError, "member=fingerprint"):
                 self.go(checked=[wrong])
         self.assertEqual(self.go(checked=["M01=stale"])["dispatched"], [])
         with batch.locked(self.root) as (root, data):
@@ -568,10 +568,10 @@ class Handover(PoolCase):
         self.write("src/half.py", "写了一半")
         self.note("ack.json")
         old = self.folder()[0]
-        with self.assertRaisesRegex(ValueError, "仍存在"):
+        with self.assertRaisesRegex(ValueError, "still exists"):
             self.hand_over("T-01")
         self.lose("M01")
-        with self.assertRaisesRegex(ValueError, "仍在运行"):
+        with self.assertRaisesRegex(ValueError, "still running"):
             self.hand_over("T-01", alive=True)
         self.rex.commands.clear()
         self.assertEqual(self.plan_for()["action"], "handover")
@@ -582,28 +582,28 @@ class Handover(PoolCase):
         self.assertIn("T-01", str(self.go(apply=False)["waiting"]["T-02"]))
         self.assertEqual(self.pairs(self.go()), [("T-01", "M02")])
         text = (self.folder()[0] / "task.md").read_text()
-        for piece in ("上一轮由 M01 执行，中途退出", "新增 src/half.py", str(old), "T-01/r2"):
+        for piece in ("done by M01, who left midway", "added src/half.py", str(old), "T-01/r2"):
             self.assertIn(piece, text)
         # A receipt from the dead member's round is reported but delivers nothing.
         (old / "reply.md").write_text("done 迟到\nKEY x\nBLOCK y\n\n证据")
         result = monitor.wait(self.root, 0)
-        self.assertIn("只归入原轮", str(result["ignored"]["T-01"]))
+        self.assertIn("stays with its own round", str(result["ignored"]["T-01"]))
         self.assertEqual(result["tasks"]["T-01"]["state"], "sent")
         self.write("src/half.py", "写完")
         self.deliver("T-01")
         # Both of them wrote this version, so only the third member may review it.
         self.assertIn(("T-03", "M03"), self.pairs(self.go()))
         report = self.run_cli("report")
-        self.assertTrue(any("中途交接" in p for p in report["problems"]))
-        self.assertIn("第 1 轮  M01  已交接", Path(report["report"]).read_text())
+        self.assertTrue(any("handed over midway" in p for p in report["problems"]))
+        self.assertIn("Round 1  M01  handed over", Path(report["report"]).read_text())
 
     def test_member_that_may_live_on_in_the_background_needs_the_user(self):
         with patch.object(terminal, "private_flag", return_value=None):
             self.start()
-        with self.assertRaisesRegex(ValueError, "仍存在"):
+        with self.assertRaisesRegex(ValueError, "still exists"):
             self.hand_over("T-01", stopped=True)
         self.lose("M01")
-        with self.assertRaisesRegex(ValueError, "后台"):
+        with self.assertRaisesRegex(ValueError, "background"):
             self.hand_over("T-01")
         self.assertEqual(self.task()["state"], "sent")
         self.assertEqual(self.hand_over("T-01", stopped=True)["round"], 2)
@@ -628,11 +628,11 @@ class Handover(PoolCase):
     def test_only_agreed_candidates_and_only_unfinished_work(self):
         self.start(eligible_members=["M01"])
         self.lose("M01")
-        with self.assertRaisesRegex(ValueError, "候选"):
+        with self.assertRaisesRegex(ValueError, "eligible"):
             self.hand_over("T-01", to="M02")
         result = self.hand_over("T-01")
         self.assertEqual(result["candidates"], [])
-        self.assertIn("请用户决定", result["next"])
+        self.assertIn("ask the user to decide", result["next"])
         self.assertEqual(self.pairs(self.go()), [])
         # The lost member can come back as a new pane, because nothing is in flight any more.
         with batch.locked(self.root) as (root, data):
@@ -642,7 +642,7 @@ class Handover(PoolCase):
         self.run_cli("launch", task="M01", arg=[], interactive=False)
         self.assertEqual(self.pairs(self.go()), [("T-01", "M01")])
         self.deliver("T-01")
-        with self.assertRaisesRegex(ValueError, "尚未交回|仍存在"):
+        with self.assertRaisesRegex(ValueError, "not delivered|still exists"):
             self.hand_over("T-01")
 
     def test_shared_tab_outlives_its_first_member(self):
@@ -653,7 +653,7 @@ class Handover(PoolCase):
             self.run_cli("launch", task=name, arg=[], interactive=False)
             return self.rex.commands[0]
 
-        with self.assertRaisesRegex(ValueError, "首位"):
+        with self.assertRaisesRegex(ValueError, "first member"):
             launch("M02")
         self.assertEqual(launch("M01")[0], "run")
         self.assertIn("block:m1", launch("M02"))
@@ -720,7 +720,7 @@ class Handover(PoolCase):
 
     def test_only_reviewer_cannot_take_over_the_rework(self):
         self.reviewer_takes_over(eligible_members=["M02"])
-        with self.assertRaisesRegex(ValueError, "候选成员"):
+        with self.assertRaisesRegex(ValueError, "eligible"):
             self.hand_over("T-01", to="M02")
         self.hand_over("T-01")
         self.assertEqual(self.pairs(self.go()), [("T-01", "M03")])
@@ -765,7 +765,7 @@ class Changes(PoolCase):
         self.assertEqual(self.names(found["outside"]), {"docs/a.md": "modified"})
         self.assertEqual(self.names(found["other_members"]), {"web/other.js": "added"})
         self.assertEqual(monitor.wait(self.root, 0)["outside_scope"], {"T-01": ["docs/a.md"]})
-        self.assertIn("新增 src/new?name.py", Path(self.run_cli("report")["report"]).read_text())
+        self.assertIn("added src/new?name.py", Path(self.run_cli("report")["report"]).read_text())
 
     def test_git_project_including_a_commit_by_the_member(self):
         self.check(self.repo())
@@ -875,7 +875,7 @@ class Changes(PoolCase):
         self.go()
         self.deliver("T-01")
         self.assertNotIn("unknown", self.task()["changes"])
-        self.assertIn("第 1 轮", monitor.wait(self.root, 0)["unverified"]["T-01"])
+        self.assertIn("Round 1", monitor.wait(self.root, 0)["unverified"]["T-01"])
 
     def test_edits_after_delivery_stop_review_and_acceptance(self):
         self.repo()
@@ -885,11 +885,11 @@ class Changes(PoolCase):
         self.deliver("T-01")
         self.write("src/kept.py", "又改了")
         result = self.go()
-        self.assertIn("交付后文件又被改动", result["errors"]["T-02"])
+        self.assertIn("changed after delivery", result["errors"]["T-02"])
         self.assertFalse(result["dispatched"])
         self.write("src/kept.py", "交付")
         self.assertEqual(self.pairs(self.go()), [("T-02", "M02")])
-        self.assertIn("修改 src/kept.py", (self.folder("T-02")[0] / "task.md").read_text())
+        self.assertIn("modified src/kept.py", (self.folder("T-02")[0] / "task.md").read_text())
         self.write("src/kept.py", "审查期间改动")
         self.deliver("T-02")
         with self.assertRaisesRegex(ValueError, "src/kept.py"):
@@ -931,7 +931,7 @@ class Integration(PoolCase):
                 task("T-03", depends_on=["T-01"], writes=["tests"], reads=["src"]),
             ]
         )
-        with self.assertRaisesRegex(ValueError, "未验收"):
+        with self.assertRaisesRegex(ValueError, "to accept|not accepted"):
             self.integrate("passed")
         self.go()
         self.deliver("T-01")
@@ -950,18 +950,18 @@ class Integration(PoolCase):
         self.run_cli("revise", task="T-01", instruction="修复集成问题")
         self.go()
         self.deliver("T-01")
-        with self.assertRaisesRegex(ValueError, "交叉审查"):
+        with self.assertRaisesRegex(ValueError, "finish the review"):
             self.mark("T-01")
         self.run_cli("revise", task="T-02", instruction="复验")
         self.finish("T-02")
         self.mark("T-01")
         report = self.run_cli("report")
-        self.assertIn("没有集成验收结论", str(report["gaps"]))
+        self.assertIn("no integration result", str(report["gaps"]))
         self.integrate("passed")
         report = self.run_cli("report")
         self.assertTrue(report["complete"], report["gaps"])
         text = Path(report["report"]).read_text()
-        self.assertIn("未通过，涉及 T-01", text)
+        self.assertIn("failed, affecting T-01", text)
         self.assertTrue(self.run_cli("archive", note="完成")["integration"]["current"])
 
     def test_reopened_tasks_on_the_same_files_do_not_wait_for_each_other(self):
@@ -984,7 +984,7 @@ class Integration(PoolCase):
         self.work("M01")
         result = self.go()
         self.assertEqual(self.pairs(result), [])
-        self.assertIn("写入范围重叠", str(result["waiting"]["T-02"]))
+        self.assertIn("both write", str(result["waiting"]["T-02"]))
 
 
 if __name__ == "__main__":

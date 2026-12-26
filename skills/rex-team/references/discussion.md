@@ -1,11 +1,11 @@
-# 圆桌讨论
+# Round table
 
-将问题写成可判定的决策，列出固定事实、约束、候选方案、评价标准和需要推翻的假设。指定只读范围。组队时至少选两名成员，首轮各用独立新 block，成员分别收到相同事实与不同审查视角。只读自己的工单和共享输入，不读取他人答案。文件分目录只提供流程上的独立性。
+Phrase the question as a decision that can be judged. List fixed facts, constraints, candidate options, criteria and the assumptions to try to disprove. Name the read-only scope, which is what may be read with nothing changed. A team has at least two members. In the first round each uses a separate new block and gets the same facts with a different angle. Members read only their own ticket and the shared inputs, not the answers of others. Separate folders make members independent only as far as the process goes.
 
-例如讨论 API 测试工具的批量请求并发策略。Claude 分析取消和重试的正确性，agy 分析用户如何理解排队与限流，OpenCode 用本地模拟核对吞吐和错误率。主持人可由当前 Codex 担任。按实际可用成员分配，不为凑人数开无关终端。
+For example, to discuss how an API testing tool should limit concurrent batch requests, Claude looks at whether cancelling and retrying is correct, agy at how users understand queueing and rate limits, and OpenCode checks throughput and error rate with a local simulation. The current Codex can be the host. Assign by the members you really have, and do not open unrelated terminals to fill seats.
 
-每人首轮限 400 字，按主文件回执格式在「结论」小节写推荐方案、关键依据、最强反例、改变判断的条件和未知项。明确区分观察与推测。若用户指定独立投票，首轮完成前不透露偏好或票数。
+The first round is limited to 400 words per member. In the reply format of the main file, the Conclusion section gives the recommendation, key reasons, the strongest counterexample, what would change the member's mind and what is unknown. Keep observations and guesses clearly apart. If the user asked for independent votes, do not reveal preferences or counts before the first round is complete.
 
-主持人把意见按相同标准并排比较。事实分歧优先运行最小验证。只有分歧可能改变决定时才追加，且最多一轮，发匿名反例和新增证据，要求只写变化及理由，限 200 字。缺少必要业务偏好再向用户问一个具体问题。
+The host compares the opinions side by side by the same criteria. Settle factual disagreements by running the smallest test first. Add a round only when the disagreement could change the decision, and at most one. Send the counterexample anonymously with the new evidence, and ask only for what changed and why, within 200 words. If a necessary business preference is missing, ask the user one specific question.
 
-输出推荐选择、决定性证据、主要代价、保留意见和重新评估条件。不要把多数票当作验证。到截止条件仍无回执的成员记为缺席，不无限等待。有效回执不足两份时不作圆桌结论，向用户说明并询问是否补人。讨论本身不授权实施。用户也已授权实施时，把定稿接口和讨论批次路径写入新的 dispatch 计划，沿用已确认的分工和位置。
+Deliver the recommended choice, the deciding evidence, the main costs, remaining objections and what would call for another look. A majority is not proof. A member without a reply at the deadline counts as absent. Do not wait forever. With fewer than two valid replies there is no round table conclusion. Explain that to the user and ask whether to bring in someone else. A discussion does not authorise implementation. If the user has authorised that as well, write the settled interface and the path of the discussion batch into a new dispatch plan and keep the confirmed jobs, placement and language.

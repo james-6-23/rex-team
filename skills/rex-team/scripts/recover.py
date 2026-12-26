@@ -47,7 +47,8 @@ def legacy(root):
         "legacy": True,
         "index": str(root / "index.md"),
         "files": [str(p) for p in found],
-        "next": "旧版批次没有 batch.json。请对照 index.md、工单和回执人工核对，不要重复投递",
+        "next": "This old batch has no batch.json. Check index.md, the tickets "
+        "and the replies by hand. Do not send again",
     }
 
 
@@ -62,7 +63,7 @@ def listing(project, server, everything):
             try:
                 text = read_file(root / "index.md")[0]
             except (OSError, ValueError) as exc:
-                broken[str(root)] = f"没有可读的批次记录 {exc}"
+                broken[str(root)] = f"no readable batch record {exc}"
                 continue
             if everything or re.search(re.escape(project) + r"(?![\w.-])", text):
                 old.append({k: v for k, v in legacy(root).items() if k != "files"})
@@ -101,11 +102,13 @@ def listing(project, server, everything):
     )
     waiting = [r["id"] for r in rows if r["open"] and "archived" not in r]
     if not waiting:
-        advice = "没有未决批次"
+        advice = "No unfinished batch"
     elif len(waiting) == 1:
-        advice = f"只有 {waiting[0]} 未决，核对目标后可 resume"
+        advice = f"Only {waiting[0]} is unfinished. Check its goal, then run resume"
     else:
-        advice = "有多个未决批次，请用户指定要继续哪一个，不要直接选最新的"
+        advice = (
+            "Several batches are unfinished. Ask the user which one to continue, do not just take the newest"
+        )
     return {
         "project": project,
         "server": server,
@@ -158,101 +161,154 @@ def plan_task(root, data, ident, view, panes):
         ignored = monitor.collect(root, ident, probe)
     except (OSError, ValueError) as exc:
         risks.append(str(exc))
-        return answer("inspect", "工单或回执异常，保留证据，停止操作该任务")
+        return answer(
+            "inspect", "The ticket or reply is damaged. Keep the evidence and leave this task alone"
+        )
     risks.extend(ignored)
     state = task["state"]
     folder = batch.round_dir(root, ident, task)
     if "ticket" in task:
-        evidence.append(f"工单未改动 {folder / 'task.md'}")
+        evidence.append(f"ticket unchanged {folder / 'task.md'}")
     if "receipt" in probe:
-        evidence.append(f"回执 {folder / 'reply.md'}  {headline(folder)}")
+        evidence.append(f"reply {folder / 'reply.md'}  {headline(folder)}")
     if probe.get("ack"):
-        evidence.append(f"已接单 {probe['ack']['at']}")
+        evidence.append(f"taken on {probe['ack']['at']}")
     if probe.get("progress"):
-        evidence.append(f"进展 {probe['progress']['stage']}  {probe['progress']['summary']}")
+        evidence.append(f"progress {probe['progress']['stage']}  {probe['progress']['summary']}")
     if task.get("note"):
-        evidence.append(f"记录 {task['note']}")
+        evidence.append(f"note {task['note']}")
 
     if state == "accepted":
-        return answer("skip", "已验收且回执未变化，跳过")
+        return answer("skip", "Accepted and the reply is unchanged, skip it")
     if state == "dropped":
-        return answer("skip", "已放弃，跳过")
+        return answer("skip", "Dropped, skip it")
     if "receipt" in probe and "receipt" not in task:
-        return answer("collect", "回执已到但未登记，先 status 收取，再复核原轮", "status")
+        return answer(
+            "collect",
+            "A reply arrived but is not registered. Collect it with status, then review that round",
+            "status",
+        )
     if state == "review" and pool.outstanding(data, ident):
-        return answer("schedule", f"等待交叉审查 {pool.outstanding(data, ident)}", "schedule")
+        return answer("schedule", f"Waiting for its review {pool.outstanding(data, ident)}", "schedule")
     if state == "review":
-        return answer("review", "复核回执、附件和改动后再 mark")
+        return answer("review", "Review the reply, attachments and changes, then mark it")
     if state in ("failed", "blocked"):
-        return answer("decide", "查看原因和历史轮次，按原规则决定是否 revise")
+        return answer(
+            "decide",
+            "Look at the reason and earlier rounds, then decide by the usual rules whether to revise",
+        )
     if name == "stale":
-        return answer("retry", "查询期间任务有更新，重新执行 resume")
+        return answer("retry", "The task changed during the query, run resume again")
     if "members" in data and state in ("planned", "prepared"):
         # Never typed, so the scheduler may still send it once or give it to someone else.
         if state == "prepared" and name not in ("idle", *live.MESSAGES):
-            return answer("inspect", "已分配但终端未空闲，核对成员现场", "probe --show")
-        return answer("schedule", "尚未投递，由 schedule 核对依赖和成员后投递一次", "schedule")
+            return answer("inspect", "Assigned, but the pane is not idle. Check the member", "probe --show")
+        return answer(
+            "schedule",
+            "Not sent yet. schedule checks its dependencies and members, then sends it once",
+            "schedule",
+        )
     if state == "planned":
         label = terminal.pane_label(root, ident)
         if panes is None:
-            return answer("wait", "Rex 不可达，恢复连接后再启动")
+            return answer("wait", "Cannot reach Rex. Launch once it is back")
         if any(p.get("label") == label for p in panes):
-            risks.append(f"已有同名终端 {label}")
-            return answer("inspect", "记录为未启动但现场已有同名终端，人工核对")
+            risks.append(f"a pane named {label} already exists")
+            return answer(
+                "inspect", "On record as not started, yet a pane with its name exists. Check by hand"
+            )
         anchor = data["host"] if data["layout"] == "here" else None
         if data["layout"] == "shared" and not task["reuse"]:
             anchor, first = terminal.shared_anchor(data, task, [p["block_id"] for p in panes])
             if not (anchor or first):
-                return answer("wait", "先启动同一 tab 的首位成员")
+                return answer("wait", "Launch the first member of the same tab first")
         if anchor and not task["reuse"] and all(p["block_id"] != anchor for p in panes):
-            risks.append(f"分屏所依附的终端 {anchor} 已不存在")
-            return answer("inspect", "布局锚点已消失，请用户决定新的终端位置")
-        return answer("launch", "尚未启动，按原计划启动", "launch")
+            risks.append(f"the pane to split beside is gone {anchor}")
+            return answer(
+                "inspect", "The pane to split beside is gone. Ask the user where to put the new one"
+            )
+        return answer("launch", "Not started yet, launch it as planned", "launch")
     if state in ("launching", "binding"):
         if panes is None:
-            return answer("wait", "Rex 不可达，无法核对现场，不要重新启动")
+            return answer("wait", "Cannot reach Rex to check the panes. Do not launch again")
         label = terminal.pane_label(root, ident)
         found = [
             p["block_id"]
             for p in panes
             if (p["block_id"] == task["block"] if "block" in task else p.get("label") == label)
         ]
-        evidence.append(f"按标签 {label} 和已有 ID 找到 {len(found)} 个终端 {found}")
+        evidence.append(f"{len(found)} panes match the name {label} or the ID on record {found}")
         if len(found) == 1:
-            return answer("adopt", "唯一匹配，核实后补登记，不重新启动", "adopt")
+            return answer(
+                "adopt", "Exactly one match. Check it, then register it. Do not launch again", "adopt"
+            )
         if found or task["reuse"]:
-            return answer("inspect", "无法唯一确定终端，保留现场并人工核对")
-        risks.append("成员可能启动后立即退出，或从未创建")
-        return answer("reset", "现场没有该终端。确认后退回待启动，再 launch", "adopt --missing")
+            return answer("inspect", "Cannot tell which pane it is. Leave them alone and check by hand")
+        risks.append("the member may have exited right away, or was never created")
+        return answer(
+            "reset",
+            "The pane is not there. Confirm that, return it to not started, then launch",
+            "adopt --missing",
+        )
     if name in ("gone", "moved", "replaced", "session_missing"):
         risks.append(live.MESSAGES[name])
         if state == "prepared":
             if name == "gone" and task["created"] and task["round"] == 1:
-                return answer("reset", "从未投递且终端已不存在。确认后退回待启动", "adopt --missing")
-            return answer("inspect", "成员现场已变化，不要投递，请用户决定")
+                return answer(
+                    "reset",
+                    "Never sent, and the pane is gone. Confirm that, then return it to not started",
+                    "adopt --missing",
+                )
+            return answer("inspect", "The member's pane changed. Do not send, ask the user to decide")
         if "members" in data and name == "gone":
-            return answer("handover", "成员已退出且没有回执。核对残留改动后用 handover 交给替补，旧轮保留")
-        return answer("inspect", "工单已投递但成员现场已变化。保留原轮等待可能的迟到回执，请用户决定后续")
+            return answer(
+                "handover",
+                "The member left without a reply. Check what it left behind, "
+                "then use handover. The old round is kept",
+            )
+        return answer(
+            "inspect",
+            "The ticket was sent, but the member's pane changed. "
+            "Keep the round in case a late reply arrives, "
+            "and ask the user what to do next",
+        )
     if name == "unreachable":
-        return answer("wait", "Rex 不可达，回执仍可用 status 收取，其他操作等恢复连接")
+        return answer(
+            "wait", "Cannot reach Rex. Replies can still be collected with status, the rest has to wait"
+        )
     if name == "waiting":
         return answer(
-            "dialog", "终端有弹窗等待处理，处理后继续原轮。登录、权限和命令请求交给用户", "probe --show"
+            "dialog",
+            "A dialog is waiting. Continue the same round once it is "
+            "handled. Logins, permissions and commands "
+            "are up to the user",
+            "probe --show",
         )
     if state == "prepared":
-        return answer("dispatch", "先 probe 核实空输入框，再 dispatch 一次", "probe")
+        return answer("dispatch", "Check for an empty input box with probe, then dispatch once", "probe")
     if state == "sending" and not probe.get("ack"):
         if view.get("unsent"):
-            evidence.append("完整工单仍在输入框，尚未提交")
-            return answer("enter", "再执行一次 dispatch，只补 Enter，不重发正文", "dispatch")
-        risks.append("无法确认正文是否送达")
+            evidence.append("the full ticket is still in the input box, not submitted")
+            return answer(
+                "enter",
+                "Run dispatch once more. It only presses Enter and does not send the text again",
+                "dispatch",
+            )
+        risks.append("cannot tell whether the text arrived")
         return answer(
-            "inspect", "核对画面。成员在处理就 mark received，否则请用户决定，禁止重发", "probe --show"
+            "inspect",
+            "Check the screen. If the member is on it, mark it received. "
+            "If not, ask the user to decide. Never send again",
+            "probe --show",
         )
     if name == "idle":
-        risks.append("终端空闲但没有回执")
-        return answer("inspect", "核对画面，继续等原轮回执，不另开一轮", "probe --show")
-    return answer("watch", "继续原轮，等待回执", "watch")
+        risks.append("the pane is idle but there is no reply")
+        return answer(
+            "inspect",
+            "Check the screen and keep waiting for this round. Do not start another",
+            "probe --show",
+        )
+    return answer("watch", "Same round, wait for the reply", "watch")
 
 
 def plan_member(root, data, name, view, panes):
@@ -264,30 +320,38 @@ def plan_member(root, data, name, view, panes):
     busy = pool.current(data, name)
     command = None
     if member.get("closed"):
-        action, advice = "skip", "终端已关闭"
+        action, advice = "skip", "The pane is closed"
     elif panes is None:
-        action, advice = "wait", "Rex 不可达，无法核对现场，不要重新启动"
+        action, advice = "wait", "Cannot reach Rex to check the panes. Do not launch again"
     elif member["state"] == "planned" and found:
-        action, advice = "inspect", "记录为未启动但现场已有同名终端，人工核对"
+        action, advice = "inspect", "On record as not started, yet a pane with its name exists. Check by hand"
     elif member["state"] == "planned":
-        action, advice, command = "launch", "尚未启动，按原计划启动", ["launch"]
+        action, advice, command = "launch", "Not started yet, launch it as planned", ["launch"]
     elif member["state"] in ("launching", "binding") and len(found) == 1:
-        action, advice, command = "adopt", "唯一匹配，核实后补登记，不重新启动", ["adopt"]
+        action, advice, command = (
+            "adopt",
+            "Exactly one match. Check it, then register it. Do not launch again",
+            ["adopt"],
+        )
     elif found and (len(found) > 1 or view["terminal"] in live.URGENT):
-        action, advice = "inspect", "终端无法唯一确定，或需要人工处理"
+        action, advice = "inspect", "Cannot tell which pane it is, or it needs someone to look"
     elif found:
-        action, advice = "keep", "成员仍在，不要重新启动"
+        action, advice = "keep", "The member is still there, do not launch again"
     elif busy and data["tasks"][busy]["state"] != "prepared":
         action, advice = (
             "inspect",
-            f"终端已不存在，但 {busy} 已投递，相关写入已冻结。先核对并 handover {busy}，再处理该成员",
+            f"The pane is gone, but {busy} was sent and its files "
+            f"are frozen. Check and handover {busy} first",
         )
     elif busy:
-        action, advice = "schedule", f"先用 schedule --apply 收回未投递的 {busy}，再重新启动成员"
+        action, advice = (
+            "schedule",
+            f"Take back {busy}, which was never sent, with schedule --apply. Then start the member again",
+        )
     elif member["reuse"]:
-        action, advice = "inspect", "复用的终端已不存在，请用户决定"
+        action, advice = "inspect", "The reused pane is gone, ask the user to decide"
     else:
-        action, advice = "reset", "终端已不存在。确认后退回待启动，再 launch"
+        action, advice = "reset", "The pane is gone. Confirm that, return it to not started, then launch"
         command = ["adopt", "--missing"]
     row.update(action=action, advice=advice)
     if command:
@@ -300,7 +364,7 @@ def resume(directory):
     path = Path(directory)
     if not os.path.lexists(path / "batch.json"):
         root = batch.locate(path)
-        require(os.path.lexists(root / "index.md"), "目录中没有批次记录")
+        require(os.path.lexists(root / "index.md"), "no batch record in this folder")
         return legacy(root)
     root, data, views = live.snapshot(path, collect=False)
     session = {"id": data["session"], "original_label": data["original_label"]}
@@ -328,7 +392,9 @@ def resume(directory):
         "host": host,
         "progress": live.overview(data),
         "tasks": tasks,
-        "next": "只生成了恢复清单，没有改动批次或终端。逐项核对后再执行 command，先处理 inspect 和 dialog",
+        "next": "This is only a list. No batch or pane was changed. "
+        "Check each item before running its command, "
+        "inspect and dialog first",
     }
     if "members" in data:
         seen = live.observe_all(data, root, list(data["members"]))
@@ -338,5 +404,8 @@ def resume(directory):
     if data.get("archived"):
         result["archived"] = data["archived"]
     if data["mode"] == "discussion":
-        result["note"] = "圆桌首轮仍须相互独立，不要把其他成员的答案或进展写进追问以外的消息"
+        result["note"] = (
+            "The first round of a round table stays independent. "
+            "Only a follow-up may mention what others said"
+        )
     return result

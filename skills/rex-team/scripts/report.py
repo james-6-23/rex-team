@@ -6,34 +6,20 @@ import live
 import monitor
 import pool
 from batch import holders, now, one_line, read_file, require, round_dir
-
-LABELS = {
-    "planned": "未启动",
-    "launching": "启动未确认",
-    "binding": "绑定未完成",
-    "prepared": "未投递",
-    "sending": "投递未确认",
-    "sent": "未收到回执",
-    "received": "处理中，未收到回执",
-    "pending": "待收回执",
-    "review": "待主持人复核",
-    "failed": "未通过",
-    "blocked": "受阻",
-    "accepted": "已验收",
-    "dropped": "已放弃",
-    "handed_over": "已交接",
-}
+from words import LABELS, say
 
 
-def duration(value):
+def duration(value, lang):
     if value is None:
-        return "未知"
-    minutes, rest = divmod(value, 60)
+        return say(lang, "unknown")
+    minutes, seconds = divmod(value, 60)
     hours, minutes = divmod(minutes, 60)
-    return (f"{hours} 小时 " if hours else "") + (f"{minutes} 分 " if minutes else "") + f"{rest} 秒"
+    parts = [say(lang, "{hours} h", hours=hours)] if hours else []
+    parts += [say(lang, "{minutes} min", minutes=minutes)] if minutes else []
+    return " ".join([*parts, say(lang, "{seconds} s", seconds=seconds)])
 
 
-def verdict(root, ident, item):
+def verdict(root, ident, item, lang):
     """First line of a filed receipt, or why it can't be used as evidence any more."""
     if "receipt" not in item:
         return None, None
@@ -41,100 +27,144 @@ def verdict(root, ident, item):
     try:
         text, seen = read_file(path)
     except (OSError, ValueError) as exc:
-        return None, f"回执无法读取 {exc}"
+        return None, say(lang, "cannot read the reply, {reason}", reason=exc)
     if seen != item["receipt"]:
-        return None, f"回执在登记后发生变化 {path}"
+        return None, say(lang, "the reply changed after it was registered, {path}", path=path)
     return text.splitlines()[0], None
 
 
 def markdown(root, data, errors):
+    # Batches from before the setting existed were all reported in Chinese.
+    lang = data.get("language", "zh")
+
+    def t(text, **values):
+        return say(lang, text, **values)
+
+    def names(values):
+        return t(", ").join(values)
+
     count = live.overview(data)
     gaps, problems, panes, body = [], [], [], []
     for ident, task in data["tasks"].items():
-        who = task.get("agent", "未分配")
-        body += ["", f"### {ident}  {who}  {task['goal']}", "", f"- 范围  {task['scope']}"]
+        who = task.get("agent") or t("unassigned")
+        body += ["", f"### {ident}  {who}  {task['goal']}", "", f"- {t('Scope')}  {task['scope']}"]
         if task.get("depends_on"):
-            body.append(f"- 前置任务  {'、'.join(task['depends_on'])}")
+            body.append(f"- {t('Depends on')}  {names(task['depends_on'])}")
         if task.get("review_of"):
-            body.append(f"- 审查对象  {task['review_of']}")
+            body.append(f"- {t('Reviews')}  {task['review_of']}")
         for item in [*task["history"], task]:
+
+            def problem(reason, number=item["round"], ident=ident):
+                problems.append(t("{task} round {round}: {reason}", task=ident, round=number, reason=reason))
+
             folder = round_dir(root, ident, item) if "ticket" in item else None
-            line, problem = verdict(root, ident, item)
-            label = LABELS.get(item["state"], item["state"])
+            line, broken = verdict(root, ident, item, lang)
+            label = t(LABELS.get(item["state"], item["state"]))
             if batch.superseded(task, item):
-                label = f"未验收，已由第 {item['round'] + 1} 轮取代"
+                label = t("not judged, replaced by round {round}", round=item["round"] + 1)
             member = f"  {item['member']}" if item.get("member") else ""
-            body.append(f"- 第 {item['round']} 轮{member}  {label}")
+            body.append(f"- {t('Round {round}', round=item['round'])}{member}  {label}")
             if item.get("reviewed"):
-                body.append(f"  - 审查版本  {item['reviewed']['task']}/r{item['reviewed']['round']}")
+                seen = item["reviewed"]
+                body.append(f"  - {t('Version reviewed')}  {seen['task']}/r{seen['round']}")
             if item.get("followup"):
-                body.append(f"  - 追问  {item['followup']}")
-            body.append(f"  - 结论  {line or '无'}")
+                body.append(f"  - {t('Follow-up')}  {item['followup']}")
+            body.append(f"  - {t('Conclusion')}  {line or t('none')}")
             if "changes" in item:
-                outline = changes.outline(root, ident, item, task["project"])
-                body.append(f"  - 改动  {outline}")
+                outline = changes.outline(root, ident, item, task["project"], lang)
+                body.append(f"  - {t('Changes')}  {outline}")
                 if item["changes"].get("outside"):
-                    text = "、".join(item["changes"]["outside"])
-                    problems.append(f"{ident} 第 {item['round']} 轮期间有声明范围外的改动  {text}")
+                    problems.append(
+                        t(
+                            "{task} round {round}: changes outside the declared scope  {files}",
+                            task=ident,
+                            round=item["round"],
+                            files=names(item["changes"]["outside"]),
+                        )
+                    )
                 if "unknown" in item["changes"]:
-                    problems.append(f"{ident} 第 {item['round']} 轮{outline}")
+                    problem(outline)
             if monitor.oversize(item):
-                problems.append(f"{ident} 第 {item['round']} 轮{monitor.oversize(item)}")
+                problem(monitor.oversize(item, lang))
             if item.get("handover"):
-                problems.append(f"{ident} 第 {item['round']} 轮由 {item['member']} 中途交接  {item['note']}")
+                problem(t("handed over midway by {member}, {note}", member=item["member"], note=item["note"]))
             if item.get("note"):
-                body.append(f"  - 主持人记录  {item['note']}")
+                note = t("Host's note")
+                body.append(f"  - {note}  {item['note']}")
             if "ticket" in item:
-                body.append(f"  - 工单  `{folder / 'task.md'}`")
+                body.append(f"  - {t('Ticket')}  `{folder / 'task.md'}`")
             if "receipt" in item:
-                body.append(f"  - 回执  `{folder / 'reply.md'}`")
-            body.append(f"  - 耗时  {duration(live.elapsed(item))}")
-            if problem:
-                problems.append(f"{ident} 第 {item['round']} 轮  {problem}")
+                body.append(f"  - {t('Reply')}  `{folder / 'reply.md'}`")
+            body.append(f"  - {t('Time taken')}  {duration(live.elapsed(item), lang)}")
+            if broken:
+                problem(broken)
         if task["state"] != "accepted":
-            waits = pool.blockers(data, ident) if "members" in data and task["state"] == "planned" else []
-            gaps.append("  ".join([ident, LABELS.get(task["state"], task["state"]), *(m for _, m in waits)]))
+            waits = "members" in data and task["state"] == "planned"
+            reasons = [m for _, m in pool.blockers(data, ident, lang)] if waits else []
+            gaps.append("  ".join([ident, t(LABELS.get(task["state"], task["state"])), *reasons]))
         if task.get("abandoned"):
-            problems.append(f"{ident}  曾有未投递就消失的终端 {', '.join(task['abandoned'])}")
+            problems.append(
+                t(
+                    "{task}: panes that vanished before a ticket was sent  {panes}",
+                    task=ident,
+                    panes=names(task["abandoned"]),
+                )
+            )
     for ident, item in holders(data).items():
         if item.get("created") and item.get("block") and not item.get("closed"):
             panes.append(f"{ident}  {item['block']}")
-    problems += [f"{i}  {e}" for i, e in errors.items() if not any(p.startswith(i) for p in problems)]
+    problems += [
+        t("{task}: the ticket or reply is damaged, {reason}", task=i, reason=e)
+        for i, e in errors.items()
+        if not any(p.startswith(i) for p in problems)
+    ]
+    deadline = data["deadline"]
+    if data.get("deadline_at"):
+        deadline = t("{text} ({detail})", text=deadline, detail=data["deadline_at"])
+    progress = t(
+        "{accepted}/{total} accepted, {review} in review",
+        accepted=count["accepted"],
+        total=count["total"],
+        review=count["review"],
+    )
+    made = now().isoformat(timespec="seconds")
     lines = [
         f"# {data['id']}  {data['goal']}",
         "",
-        f"生成于 {now().isoformat(timespec='seconds')}，依据 batch.json 和各轮回执。",
+        t("Generated {at} from batch.json and the replies of each round.", at=made),
         "",
-        f"- 进度  已验收 {count['accepted']}/{count['total']}，待审 {count['review']}",
-        f"- 协作方式  {'圆桌' if data['mode'] == 'discussion' else '派活'}",
-        f"- 分工来源  {data['source']}",
-        f"- 项目  `{data['project']}`",
-        f"- 创建时间  {data.get('created_at') or '未知'}",
-        f"- 截止条件  {data['deadline']}" + (f"（{data['deadline_at']}）" if data.get("deadline_at") else ""),
+        f"- {t('Progress')}  {progress}",
+        f"- {t('Mode')}  {t('round table') if data['mode'] == 'discussion' else t('dispatch')}",
+        f"- {t('Team chosen by')}  {data['source']}",
+        f"- {t('Project')}  `{data['project']}`",
+        f"- {t('Created')}  {data.get('created_at') or t('unknown')}",
+        f"- {t('Deadline')}  {deadline}",
     ]
     if data.get("archived"):
-        lines.append(f"- 归档  {data['archived']['at']}  {data['archived']['note']}")
+        lines.append(f"- {t('Archived')}  {data['archived']['at']}  {data['archived']['note']}")
     if "members" in data:
-        lines += ["", "## 集成验收", ""]
+        lines += ["", f"## {t('Integration')}", ""]
         for entry in data.get("integration", []):
+            passed = entry["result"] == "passed"
             outcome = (
-                "通过" if entry["result"] == "passed" else f"未通过，涉及 {'、'.join(entry['affected'])}"
+                t("passed") if passed else t("failed, affecting {tasks}", tasks=names(entry["affected"]))
             )
             lines.append(f"- {entry['at']}  {outcome}  {entry['note']}")
         last = pool.integration(data)
         if not last or not last["current"]:
-            gaps.append("当前版本还没有集成验收结论")
+            gaps.append(t("the current version has no integration result"))
         elif last["result"] == "failed":
-            gaps.append("集成验收未通过")
+            gaps.append(t("integration failed"))
         if not last:
-            lines.append("未登记")
+            lines.append(t("Not recorded"))
         elif not last["current"]:
-            lines.append("- 上述结论对应旧版本，任务有更新后需重新验收")
-    lines += ["", "## 未决项", ""] + ([f"- {g}" for g in gaps] or ["无"])
-    lines += ["", "## 异常", ""] + ([f"- {p}" for p in problems] or ["无"])
+            old = t("This result is for an older version. Integrate again after the updates")
+            lines.append(f"- {old}")
+    lines += ["", f"## {t('Open items')}", ""] + ([f"- {g}" for g in gaps] or [t("None")])
+    lines += ["", f"## {t('Problems')}", ""] + ([f"- {p}" for p in problems] or [t("None")])
     if panes:
-        lines += ["", "## 没有关闭记录的终端", "", *(f"- {p}" for p in panes)]
-    lines += ["", "## 分工与各轮结论", *body]
+        lines += ["", f"## {t('Panes with no record of being closed')}", "", *(f"- {p}" for p in panes)]
+    lines += ["", f"## {t('Tasks and rounds')}", *body]
     return "\n".join(lines) + "\n", gaps, problems, panes
 
 
@@ -162,9 +192,9 @@ def archive(directory, note):
         busy = ("launching", "binding", *monitor.DELIVERED, "review")
         again = bool(data.get("archived"))
         if not again:
-            require(not errors, f"有异常回执，请先处理 {errors}")
+            require(not errors, f"some replies are damaged, handle them first {errors}")
             left = {i: s for i, s in states.items() if s in busy}
-            require(not left, f"仍有运行中或待审任务，请先处理 {left}")
+            require(not left, f"some tasks are still running or in review, handle them first {left}")
             data["archived"] = {"at": now().isoformat(timespec="seconds"), "note": note}
             batch.save(root, data)
         extra = {"integration": pool.integration(data)} if "members" in data else {}

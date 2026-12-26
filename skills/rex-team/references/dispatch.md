@@ -1,54 +1,54 @@
-# 派活与批次验收
+# Dispatch and acceptance
 
-先列依赖、负责人、写入范围和验收方式。目标和验收写到能直接照做，含糊的工单会让成员自行扩大范围。可独立验收的工作并发执行。共享接口先由一人定稿，锁文件、迁移、生成文件和最终集成各指定唯一写入者。默认共用工作树。需要隔离时按仓库规则使用授权的独立 worktree，核对基线和产物如何合入。不得擅自 stash、reset、clean、切分支、rebase、提交、推送或清理他人改动。
+First list dependencies, owners, write scopes and how each task will be accepted. Write goals and criteria that can be followed as they stand. With a vague ticket, members widen the scope themselves. Run work that can be accepted separately in parallel. Let one person settle shared interfaces first, and name a single writer each for lock files, migrations, generated files and the final integration. Share one working tree by default. If isolation is needed, use an authorised separate worktree by the rules of the repository, and check its baseline and how the results are merged. Never stash, reset, clean, switch branches, rebase, commit, push or clean up someone else's changes without permission.
 
-## 工单示例
+## Example ticket
 
-在 [批次计划](operations.md) 中填实际内容，脚本从模板生成工单并自动附上交付规则。
+Fill in the [batch plan](operations.md) with real content. The script writes the ticket from the template and adds the delivery rules.
 
-- 编号为（批次）/T-01/r1，主持人为（完整 ID），成员 block 为（完整 ID），工作目录为（绝对路径）。
-- 目标为检查 AI API 测试工具的 SSE 解析是否能处理跨包事件。只读源码和现有测试，不调用真实付费 API。
-- 用本地 fixture 构造一个跨包事件，记录预期、实际、复现命令和代码位置。只允许在（本轮目录）写报告和临时数据。
-- 交付（目录）/reply.md，正文不超过 300 字。验收要求可复现且无项目写入。若环境缺失则记录阻塞。截止条件为（时间或预算）。
+- The ID is (batch)/T-01/r1, the host (full ID), the member's block (full ID) and the folder (absolute path).
+- The goal is to check whether the SSE parser of an AI API testing tool handles events that span packets. Read only source and existing tests, and do not call a real paid API.
+- Build an event that spans packets from a local fixture. Record what was expected, what happened, the command to reproduce it and the code location. Write reports and temporary data only in (this round's folder).
+- Deliver (folder)/reply.md with a conclusion of at most 300 words. Accepted if it can be reproduced and nothing in the project was written. If something is missing in the environment, report blocked. The deadline is (time or budget).
 
-## 批次回收
+## Collecting a batch
 
-1. 先记录工作树基线、已暂存和未跟踪内容及相关测试结果。按索引逐项投递，按下表记录状态（命令见 [REX 操作](operations.md)）。重复通知按批次、任务和轮次去重。
-2. 用 status 收取回执并记录修改时间和哈希，阅读实际回执与产物，并用 probe --show 核对成员终端，查看有无定稿后的勘误说明。验收结束前再核对一次，变化则视为违规改稿，保留现场并注明，不能按原结论验收。比对基线、当前差异和任务范围。多人共用目录时差异本身不能证明作者。独立重跑高风险检查。只读任务核实证据是否支持结论，发现产品缺陷可以是成功的审查。
-3. 回执称 done 但复核失败时拒收并写明反例。只向相关成员发新轮次，限定修复范围。每项任务最多追加两轮，因阻塞解除而重开的轮次不计入，仍不通过就记失败并交用户决定。对冲突暂停重叠写入，保留现场。依赖未通过时标明下游影响。
-4. 全部回收后执行集成检查，再统一汇报。到截止条件仍无回执时检查一次现场，确有进展可延长一次并记入索引，否则记待收。提前中断同样记待收。汇报时列出已交付部分、缺口、索引路径和下一步。不得把部分完成写成全批通过。
+1. First record the baseline of the working tree, staged and untracked content and the results of related tests. Send items one by one by the index and record their state by the table below (commands in [REX operations](operations.md)). Drop repeated notices by batch, task and round.
+2. Collect replies with status and record their modification time and hash. Read the actual reply and output, and look at the member's terminal with probe --show for corrections made after the reply was final. Check once more before finishing acceptance. A change counts as editing a final reply, so keep everything as it is, note it, and do not accept by the original conclusion. Compare baseline, current changes and task scope. When several people share a folder, a difference alone does not prove who made it. Rerun high-risk checks yourself. For a read-only task check whether the evidence supports the conclusion. Finding product defects can be a successful review.
+3. If a reply says done but your review fails, reject it and write down the counterexample. Open a new round only for the member concerned and limit what is to be fixed. Each task gets at most two extra rounds, not counting rounds reopened because a block was lifted. If it still fails, record the failure and let the user decide. When work conflicts, pause overlapping writes and keep everything as it is. If a dependency is not accepted, note what it affects downstream.
+4. Once everything is in, run the integration check and then report as one. If a reply is still missing at the deadline, look at the pane once. If there is real progress, extend once and note it in the index. If not, record it as pending. Interrupting early is recorded as pending too. Report what was delivered, what is missing, the path of the index and the next step. Never present partial completion as the whole batch having passed.
 
-## 成员池
+## Member pool
 
-人数固定而任务更多、有先后依赖，或要求实现后互相审查时使用。先列出每项任务的前置、读写范围和候选成员，再建批次（字段和命令见 [REX 操作](operations.md)）。
+Use it when there are more tasks than members, when tasks depend on each other or when members review each other's work. List each task's prerequisites, what it reads and writes and who may take it before you create the batch (fields and commands in [REX operations](operations.md)).
 
-例如 Claude 定接口，两人各写一半并互相审查，最后联调。
+For example, Claude settles the interface, both write one half and review each other, and the parts are integrated at the end.
 
-| 编号 | 任务 | 候选成员 | 何时能开始 |
+| ID | Task | May take it | When it can start |
 |---|---|---|---|
-| T-01 | 定稿接口 | M01 | 立即 |
-| T-02 / T-03 | 实现后端 / 前端 | M01 / M02 | T-01 验收后 |
-| T-04 / T-05 | 审查后端 / 前端 | 作者以外 | 对应实现交回 done 回执后 |
-| T-06 | 联调 | 不限 | T-02、T-03 都验收后 |
+| T-01 | Settle the interface | M01 | Right away |
+| T-02 / T-03 | Implement backend / frontend | M01 / M02 | Once T-01 is accepted |
+| T-04 / T-05 | Review backend / frontend | Anyone but the author | Once that implementation is delivered with a done reply |
+| T-06 | Integrate | Anyone | Once T-02 and T-03 are accepted |
 
-- 依赖要等主持人验收才放行，交回回执不算。上游失败只影响它的下游。
-- 写入范围重叠，或一方写入另一方的输入时自动串行。交回但未验收的改动继续占用写入范围。没写 reads 或 writes 就按整个项目处理，几乎总会串行，所以尽量写明。锁文件、迁移和生成文件各指定唯一写入者。声明只用于安排先后，不能阻止成员越界。
-- 有 review_of 的审查任务验收前，被审任务不能验收，作者也不会被派去审查自己。接手返工的审查者也算作者，复验会改派其他候选成员，没有就一直等待。审查任务和被审实现分别判断，查出缺陷的审查可以验收。
-- 缺陷成立时，先验收审查任务，再把被审任务 mark failed 并 revise，修复会回到原作者。新版本交回后旧审查结论不再有效，对审查任务 revise 复验，通过后再验收实现。
-- 确定不做的任务，经用户同意后 mark dropped，释放它占用的范围。放弃审查任务等于跳过审查，放弃前置任务会让下游一直等待。
-- 每次投递前后各记一次项目现状，得出本轮改动清单，含未跟踪文件，不含 .gitignore 忽略的文件。outside_scope 列出声明范围外的改动，可能是成员越界，也可能是用户自己改的，逐项核实后再验收。交付后文件又变了就不能送审或验收，恢复原样或开新轮次。unverified 列出没能记下现状的任务，脚本发现不了它们的越界和交付后改动，不会阻止验收，须人工核对后再 mark。
-- 成员带着已投递的工单退出时，相关写入会冻结。确认它真的停了，再用 handover 交给替补。替补只从 eligible_members 里选，没有合适的人就请用户决定，不自行扩大候选。旧轮和残留改动写进新工单，旧轮迟到的回执不算交付。
-- 全部任务验收不等于整批可用。主持人按批次目标亲自跑一次集成检查，用 integrate 登记结论。没通过就点名受影响的任务，修复、复验后重新集成。
+- A dependency is released only when the host accepts it. A delivered reply is not enough. A failure affects only what is downstream of it.
+- Tasks run one after another when their write scopes overlap or one writes what the other reads. Delivered changes that are not accepted yet keep their write scope. A task without reads or writes is treated as covering the whole project and will almost always run alone, so state them whenever you can. Name a single writer each for lock files, migrations and generated files. These declarations only order the work. They cannot stop a member from writing elsewhere.
+- A task with a review (review_of) cannot be accepted before that review is, and an author is never sent to review its own work. A reviewer who takes over the rework becomes an author too. The second review then goes to another eligible member, and waits if there is none. The review and the implementation are judged separately. A review that found defects can be accepted.
+- When a defect is confirmed, accept the review first, then mark the reviewed task failed and revise it. The fix goes back to the original author. Once the new version is delivered the old review no longer holds. Revise the review to check again, and accept the implementation after it passes.
+- For a task that will not be done, get the user's consent and mark it dropped, which releases its scope. Dropping a review means skipping it. Dropping a prerequisite leaves everything downstream waiting.
+- The state of the project is recorded before and after every delivery to list what the round changed, untracked files included, files ignored by .gitignore not included. outside_scope lists changes outside the declared scope. They may come from a member or from the user, so check each one before accepting. If files change again after delivery, the work can be neither reviewed nor accepted. Restore them or open a new round. unverified lists tasks whose state could not be recorded. The script cannot notice out-of-scope or later edits there and will not block acceptance, so check by hand before you mark them.
+- When a member leaves with a ticket out, the files it may write are frozen. Make sure it has really stopped, then use handover to pass the task to a replacement. Replacements come only from eligible_members. If nobody fits, ask the user, and do not widen the list yourself. The old round and whatever was left behind go into the new ticket. A late reply to the old round does not count as delivery.
+- Accepting every task does not make the whole batch usable. The host runs one integration check itself against the goal of the batch and records the result with integrate. If it fails, name the affected tasks, have them fixed and reviewed, then integrate again.
 
-## 任务状态
+## Task states
 
-| 状态 | 何时记录 | 下一步 |
+| State | When to record it | Next step |
 |---|---|---|
-| 已发 sent | 工单已提交 | 查画面或 program_status |
-| 已接 received | 看到成员开始处理本工单 | 等回执 |
-| 待审 review | 收到身份匹配的 done 回执 | 复核 |
-| 已验收 accepted | 复核通过 | 结束 |
-| 失败 failed | 回执为 failed 或被拒收 | 开新轮次后重新投递，或交用户决定 |
-| 阻塞 blocked | 回执为 blocked | 条件补齐后开新轮次 |
-| 已放弃 dropped | 用户同意不再做 | 结束，不满足下游依赖 |
-| 待收 pending | 到截止条件仍无回执 | 汇报缺口，迟到的回执转待审 |
+| sent | The ticket was submitted | Look at the screen or program_status |
+| received | The member is seen working on this ticket | Wait for the reply |
+| review | A done reply with a matching identity arrived | Review it |
+| accepted | The review passed | Finished |
+| failed | The reply says failed, or was rejected | Open a new round and send it, or let the user decide |
+| blocked | The reply says blocked | Open a new round once what was missing is there |
+| dropped | The user agreed not to do it | Finished, but does not satisfy anything downstream |
+| pending | No reply at the deadline | Report the gap. A late reply goes to review |

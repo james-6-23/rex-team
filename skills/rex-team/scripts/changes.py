@@ -9,6 +9,7 @@ from pathlib import Path
 
 import batch
 from batch import require, when
+from words import say
 
 LIMIT = 20000
 # Side effects of running code, not somebody's work.
@@ -73,25 +74,28 @@ def fingerprint(project):
                 path = os.path.join(folder, name)
                 if not noisy(path, project):
                     files[path] = [digest(path), ""]
-            require(len(files) <= LIMIT, f"文件超过 {LIMIT} 个")
+            require(len(files) <= LIMIT, f"more than {LIMIT} files")
         return {"kind": "walk", "head": None, "files": files}
     listing = git(
         project, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "."
     )
-    require(listing is not None, "git status 失败")
+    require(listing is not None, "git status failed")
     files = {}
     for entry in filter(None, listing.split("\0")):
         path = os.path.join(top.rstrip("\n"), entry[3:])
         if not noisy(path, project):
             files[path] = [digest(path), entry[:2]]
-    require(len(files) <= LIMIT, f"未提交的文件超过 {LIMIT} 个")
+    require(len(files) <= LIMIT, f"more than {LIMIT} uncommitted files")
     head = git(project, "rev-parse", "-q", "--verify", "HEAD")
     return {"kind": "git", "head": head and head.strip(), "files": files}
 
 
 def compare(before, after, project):
     """Map each path that differs to added, modified or deleted."""
-    require(before["kind"] == after["kind"], "投递后项目的 git 状态发生变化")
+    require(
+        before["kind"] == after["kind"],
+        "the project started or stopped being a git repository after the ticket went out",
+    )
     # A commit makes files look clean again, so ask git for those too.
     moved = committed(before["head"], after["head"], project)
     paths = {*before["files"], *after["files"], *moved}
@@ -119,12 +123,12 @@ def committed(old, new, project):
         return {}
     if old and new:
         listing = git(project, "diff", "--name-status", "-z", "--no-renames", old, new, "--", ".")
-        require(listing is not None, "无法比较提交")
+        require(listing is not None, "cannot compare the commits")
         parts = listing.split("\0")
         pairs = zip(parts[1::2], parts[::2])
     else:
         listing = git(project, "ls-tree", "-r", "-z", "--name-only", "--full-name", new or old)
-        require(listing is not None, "无法读取提交")
+        require(listing is not None, "cannot read the commit")
         pairs = ((name, "A" if new else "D") for name in listing.split("\0") if name)
     top = git(project, "rev-parse", "--show-toplevel").rstrip("\n")
     return {os.path.join(top, name): letter for name, letter in pairs}
@@ -143,7 +147,7 @@ def begin(root, ident, task):
         batch.atomic_write(path, json.dumps(fingerprint(task["project"]), ensure_ascii=True))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         path.unlink(missing_ok=True)
-        task["changes"] = {"unknown": f"没有投递前基线，{exc}"}
+        task["changes"] = {"unknown": f"no baseline from before the ticket went out, {exc}"}
 
 
 def overlapped(other, since):
@@ -164,7 +168,7 @@ def finish(root, data, ident):
         before = json.loads(batch.read_file(record_path(root, ident, task, "before"))[0])
         found = compare(before, fingerprint(task["project"]), task["project"])
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
-        task["changes"] = {"unknown": f"无法核对改动，{exc}"}
+        task["changes"] = {"unknown": f"could not check what changed, {exc}"}
         return
     since = when(task["times"]["sending"])
     others = [t for i, t in data["tasks"].items() if i != ident and overlapped(t, since)]
@@ -208,24 +212,29 @@ def drift(root, ident, task):
     return [show(p, task["project"]) for p, seen in found.items() if digest(p) != seen]
 
 
-def unverified(task):
+def unverified(task, lang="en"):
     """Why edits after delivery could go unnoticed, or None. A new round still covers earlier files."""
     for item in [task, *task["history"]]:
         if "unknown" in item.get("changes", {}):
             reason = item["changes"]["unknown"]
-            return f"第 {item['round']} 轮{reason}。无法自动发现越界和交付后的改动，请人工核对"
+            return say(
+                lang,
+                "Round {round}: {reason}. Edits out of scope or after delivery cannot be detected, "
+                "check by hand",
+                round=item["round"],
+                reason=reason,
+            )
     return None
 
 
-def outline(root, ident, item, project, longest=20):
+def outline(root, ident, item, project, lang="en", longest=20):
     """A short list for tickets and reports."""
     if "changes" not in item:
-        return "没有改动记录"
+        return say(lang, "no record of changes")
     if "unknown" in item["changes"]:
         return item["changes"]["unknown"]
-    names = {"added": "新增", "modified": "修改", "deleted": "删除"}
     changed = load(root, ident, item)["changed"]
-    lines = [f"{names[k]} {show(p, project)}" for p, k in list(changed.items())[:longest]]
+    lines = [f"{say(lang, k)} {show(p, project)}" for p, k in list(changed.items())[:longest]]
     if len(changed) > longest:
-        lines.append(f"等共 {len(changed)} 个文件")
-    return "、".join(lines) or "没有文件改动"
+        lines.append(say(lang, "{count} files in all", count=len(changed)))
+    return say(lang, ", ").join(lines) or say(lang, "no files changed")

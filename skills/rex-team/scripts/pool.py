@@ -7,6 +7,7 @@ import changes
 import monitor
 from batch import MEMBER_ID, PANE_FIELDS, TASK_ID, now, one_line, require
 from changes import within
+from words import LABELS, say
 
 FIELDS = ("id", "depends_on", "eligible_members", "reads", "writes", "review_of")
 ACTIVE = ("prepared", *monitor.DELIVERED)
@@ -19,37 +20,38 @@ def prepare(plan, project, host):
     """Build a batch. Without members this is the original one task, one pane arrangement."""
     if not plan.get("members"):
         extra = {f for t in plan["tasks"] for f in FIELDS if f in t} | ({"max_parallel"} & set(plan))
-        require(not extra, f"{sorted(extra)} 需要同时提供 members")
+        require(not extra, f"{sorted(extra)} only work together with members")
         return batch.prepare(plan, project, host)
-    require(plan["mode"] == "dispatch", "圆桌成员必须相互独立，不能使用成员池")
+    require(plan["mode"] == "dispatch", "members of a round table are independent, so it cannot use a pool")
     specs, tasks = plan["members"], plan["tasks"]
-    require(isinstance(specs, list) and isinstance(tasks, list) and tasks, "members 和 tasks 必须是列表")
+    require(isinstance(specs, list) and isinstance(tasks, list) and tasks, "members and tasks must be lists")
     # The same checks as before apply to panes, so let the original code run them.
-    filler = {"goal": "成员", "scope": "成员", "acceptance": "成员"}
+    filler = dict.fromkeys(("goal", "scope", "acceptance"), "member")
     team = batch.prepare({**plan, "tasks": [{**filler, **s} for s in specs]}, project, host)["tasks"]
     members = {}
     for i, (spec, item) in enumerate(zip(specs, team.values()), 1):
         name = spec.get("id", f"M{i:02d}")
-        require(isinstance(name, str) and MEMBER_ID.fullmatch(name), f"成员编号应为 M01 这样的格式 {name}")
-        require(name not in members, f"成员编号重复 {name}")
+        require(isinstance(name, str) and MEMBER_ID.fullmatch(name), f"member IDs look like M01 {name}")
+        require(name not in members, f"duplicate member ID {name}")
         kept = ("agent", "role", "project", "reuse", "state", "trust_actions", "times")
         members[name] = {k: item[k] for k in kept}
     for spec in tasks:
-        require("agent" not in spec and "reuse" not in spec, "成员池中由 members 指定 CLI 和复用终端")
-        require("role" not in spec, "成员池中 role 写在 members 里")
-    owned = [{**t, "agent": "member", "role": "成员"} for t in tasks]
+        require("agent" not in spec and "reuse" not in spec, "in a pool, agent and reuse belong to members")
+        require("role" not in spec, "in a pool, role belongs to members")
+    owned = [{**t, "agent": "member", "role": "member"} for t in tasks]
     data = batch.prepare({**plan, "tasks": owned}, project, host or "unused")
     items = {}
     for i, (spec, item) in enumerate(zip(tasks, data["tasks"].values()), 1):
         name = spec.get("id", f"T-{i:02d}")
         require(
-            isinstance(name, str) and TASK_ID.fullmatch(name) and name[0] == "T", f"任务编号应为 T-01 {name}"
+            isinstance(name, str) and TASK_ID.fullmatch(name) and name[0] == "T",
+            f"task IDs look like T-01 {name}",
         )
-        require(name not in items, f"任务编号重复 {name}")
+        require(name not in items, f"duplicate task ID {name}")
         del item["agent"], item["role"], item["reuse"]
         items[name] = {**item, **links(spec, item, members)}
     limit = plan.get("max_parallel", len(members))
-    require(type(limit) is int and limit > 0, "max_parallel 必须是正整数")
+    require(type(limit) is int and limit > 0, "max_parallel must be a positive integer")
     data.update(tasks=items, members=members, max_parallel=min(limit, len(members)))
     check(data)
     return data
@@ -58,30 +60,36 @@ def prepare(plan, project, host):
 def links(spec, item, members):
     def names(field):
         value = spec.get(field, [])
-        require(isinstance(value, list) and all(isinstance(v, str) for v in value), f"{field} 必须是文本列表")
+        require(
+            isinstance(value, list) and all(isinstance(v, str) for v in value),
+            f"{field} must be a list of text",
+        )
         return list(dict.fromkeys(value))
 
     allowed = names("eligible_members") or list(members)
-    require(set(allowed) <= set(members), f"未知成员 {sorted(set(allowed) - set(members))}")
+    require(set(allowed) <= set(members), f"unknown members {sorted(set(allowed) - set(members))}")
     # A pane's working directory is fixed, so a member can only take tasks of its own project.
     able = [m for m in allowed if members[m]["project"] == item["project"]]
-    require(able, f"没有工作目录相符的成员可做任务 {spec['goal']}")
+    require(able, f"no allowed member works in the folder of this task {spec['goal']}")
     found = {"depends_on": names("depends_on"), "eligible_members": able}
     for field in ("reads", "writes"):
         # None means nobody said, which is treated as the whole project.
         found[field] = [locate(item["project"], v) for v in names(field)] if field in spec else None
     if spec.get("review_of") is not None:
         found["review_of"] = one_line(spec["review_of"])
-        require(not found["writes"], "审查任务只读，writes 必须为空")
+        require(not found["writes"], "a review is read only, so writes must be empty")
         found["writes"] = []
     return found
 
 
 def locate(project, value):
     one_line(value)
-    require(not set("*?") & set(value), f"读写范围写目录或文件，不用通配符 {value}")
+    require(not set("*?") & set(value), f"list folders or files in reads and writes, not wildcards {value}")
     path = os.path.realpath(os.path.join(project, value))
-    require(not os.path.isabs(value) and within(path, project), f"读写范围必须在项目内 {value}")
+    require(
+        not os.path.isabs(value) and within(path, project),
+        f"reads and writes must stay inside the project {value}",
+    )
     return path
 
 
@@ -95,23 +103,25 @@ def check(data):
     for ident, task in tasks.items():
         target = task.get("review_of")
         unknown = [i for i in [*task["depends_on"], *([target] if target else [])] if i not in tasks]
-        require(not unknown, f"{ident} 引用了不存在的任务 {unknown}")
-        require(ident not in task["depends_on"] and ident != target, f"{ident} 不能依赖或审查自己")
+        require(not unknown, f"{ident} refers to tasks that do not exist {unknown}")
+        require(
+            ident not in task["depends_on"] and ident != target, f"{ident} cannot depend on or review itself"
+        )
         if target:
-            require(not tasks[target].get("review_of"), f"{ident} 不能审查另一项审查任务")
+            require(not tasks[target].get("review_of"), f"{ident} cannot review another review")
             if task["reads"] is None:
                 task["reads"] = tasks[target]["writes"]
             require(
                 any(set(task["eligible_members"]) - {m} for m in tasks[target]["eligible_members"]),
-                f"{ident} 没有作者以外的成员可以审查 {target}",
+                f"{ident} has nobody but the author to review {target}",
             )
     # Each task is delivered, then accepted. Reviews sit between the two, dependants after both.
     steps = {}
     for ident, task in tasks.items():
-        steps[ident, "交付"] = [(d, "验收") for d in task["depends_on"]]
+        steps[ident, "delivery"] = [(d, "acceptance") for d in task["depends_on"]]
         if task.get("review_of"):
-            steps[ident, "交付"].append((task["review_of"], "交付"))
-        steps[ident, "验收"] = [(ident, "交付"), *((r, "验收") for r in reviews(data, ident))]
+            steps[ident, "delivery"].append((task["review_of"], "delivery"))
+        steps[ident, "acceptance"] = [(ident, "delivery"), *((r, "acceptance") for r in reviews(data, ident))]
     done = set()
 
     def visit(step, trail):
@@ -119,7 +129,7 @@ def check(data):
             return
         if step in trail:
             loop = [*trail[trail.index(step) :], step]
-            raise ValueError("任务循环等待 " + " → ".join(f"{i} {s}" for i, s in loop))
+            raise ValueError("tasks wait for each other in a loop " + " → ".join(f"{i} {s}" for i, s in loop))
         for earlier in steps[step]:
             visit(earlier, [*trail, step])
         done.add(step)
@@ -152,17 +162,17 @@ def scope(task, field):
     return [task["project"]] if task[field] is None else task[field]
 
 
-def conflict(task, other):
+def conflict(task, other, lang="en"):
     """Why two tasks can't run together, or None."""
     clash = overlap(scope(task, "writes"), scope(other, "writes"))
     if clash:
-        return f"写入范围重叠 {clash}"
+        return say(lang, "both write {path}", path=clash)
     if other["state"] not in ACTIVE and (other["state"] != "planned" or other["history"]):
         return None
     clash = overlap(scope(task, "writes"), scope(other, "reads")) or overlap(
         scope(task, "reads"), scope(other, "writes")
     )
-    return f"一方写入另一方的输入 {clash}" if clash else None
+    return say(lang, "one writes what the other reads, {path}", path=clash) if clash else None
 
 
 def before(data, ident):
@@ -190,16 +200,28 @@ def serial_pairs(data):
     return found
 
 
-def blockers(data, ident):
+def blockers(data, ident, lang="en"):
     """Reasons that have nothing to do with who is free."""
     tasks, task = data["tasks"], data["tasks"][ident]
     found = []
+
+    def shown(name):
+        state = tasks[name]["state"]
+        return state if lang == "en" else say(lang, LABELS.get(state, state))
+
     for name in task["depends_on"]:
         if tasks[name]["state"] != "accepted":
-            found.append(("dependency", f"等待 {name} 验收，当前 {tasks[name]['state']}"))
+            text = say(lang, "waiting for {task} to be accepted, now {state}", task=name, state=shown(name))
+            found.append(("dependency", text))
     target = task.get("review_of")
     if target and tasks[target]["state"] != "review":
-        found.append(("dependency", f"等待 {target} 交回待审改动，当前 {tasks[target]['state']}"))
+        text = say(
+            lang,
+            "waiting for {task} to deliver work to review, now {state}",
+            task=target,
+            state=shown(target),
+        )
+        found.append(("dependency", text))
     if found:
         return found  # Conflicts only matter once the inputs exist.
     for name, other in tasks.items():
@@ -208,9 +230,11 @@ def blockers(data, ident):
         if queued and task["history"] and list(tasks).index(name) > list(tasks).index(ident):
             queued = False
         if name != ident and (other["state"] in (*ACTIVE, *UNSETTLED) or queued):
-            reason = conflict(task, other)
+            reason = conflict(task, other, lang)
             if reason:
-                found.append(("conflict", f"与 {name} 冲突，{reason}"))
+                found.append(
+                    ("conflict", say(lang, "conflicts with {task}, {reason}", task=name, reason=reason))
+                )
     return found
 
 
@@ -242,13 +266,13 @@ def available(data, views):
         view = views.get(name, {"terminal": "unknown"})
         busy = current(data, name)
         if member.get("closed"):
-            found[name] = "终端已关闭"
+            found[name] = "its pane is closed"
         elif member["state"] != "open":
-            found[name] = "尚未启动"
+            found[name] = "not started yet"
         elif busy:
-            found[name] = f"正在处理 {busy}"
+            found[name] = f"working on {busy}"
         elif view["terminal"] != "idle":
-            found[name] = f"终端未空闲 {view['terminal']} {view.get('detail', '')}".rstrip()
+            found[name] = f"its pane is not idle, {view['terminal']} {view.get('detail', '')}".rstrip()
         else:
             found[name] = None
     return found
@@ -265,9 +289,9 @@ def assign(data, views):
         able = candidates(trial, ident)
         running = sum(t["state"] in ACTIVE for t in trial["tasks"].values())
         if not found and not able:
-            found = [("member", "没有符合条件的成员")]
+            found = [("member", "no member qualifies")]
         if not found and running >= data["max_parallel"]:
-            found = [("parallel", f"已达并发上限 {data['max_parallel']}")]
+            found = [("parallel", f"reached the limit of parallel tasks {data['max_parallel']}")]
         idle = [m for m in able if free[m] is None]
         if not found and not idle:
             found = [("member", f"{m} {free[m]}") for m in able]
@@ -279,7 +303,7 @@ def assign(data, views):
         demand = {m: sum(m in candidates(trial, i) for i in others) for m in idle}
         member = min(idle, key=lambda m: demand[m])
         chosen.append({"task": ident, "member": member})
-        free[member] = f"即将处理 {ident}"
+        free[member] = f"about to take {ident}"
         trial["tasks"][ident].update(state="prepared", member=member)
     return chosen, waiting
 
@@ -289,7 +313,10 @@ def version(root, ident, task):
     monitor.collect(root, ident, dict(task))
     if task["state"] == "review":
         moved = changes.drift(root, ident, task)
-        require(not moved, f"{ident} 交付后文件又被改动 {moved[:10]}，恢复原样，或开新轮次重新交付")
+        require(
+            not moved,
+            f"{ident} files were changed after delivery {moved[:10]}. Restore them, or start a new round",
+        )
     return {"round": task["round"], "sha256": task["receipt"]["sha256"]}
 
 
@@ -300,35 +327,39 @@ def context(root, data, ident):
     def show(field):
         value = task[field]
         if value is None:
-            return "未声明，以上文范围为准"
-        return "、".join(os.path.relpath(p, task["project"]) for p in value) or "无"
+            return "not declared, go by the scope above"
+        return ", ".join(os.path.relpath(p, task["project"]) for p in value) or "none"
 
     lines.append(
-        f"声明的写入范围为 {show('writes')}。声明的输入为 {show('reads')}。不得写入声明以外的项目文件。"
+        f"Declared writes: {show('writes')}. Declared inputs: {show('reads')}. "
+        "Do not write any other project file."
     )
     for name in task["depends_on"]:
         reply = batch.round_dir(root, name, data["tasks"][name]) / "reply.md"
-        lines.append(f"前置任务 {name} 已验收，可只读其回执 {reply}")
+        lines.append(f"Prerequisite {name} is accepted. You may read its reply, read only: {reply}")
     if task.get("review_of"):
         name = task["review_of"]
         target = data["tasks"][name]
         reply = batch.round_dir(root, name, target) / "reply.md"
         lines.append(
-            f"审查对象为 {name}/r{target['round']}，由 {target['member']} 完成，回执 {reply}。"
-            f"本轮改动为 {changes.outline(root, name, target, target['project'])}。"
-            "只读审查，逐项列出触发条件、文件位置、影响和复现依据。发现缺陷仍写 done。"
+            f"Review {name}/r{target['round']}, done by {target['member']}, reply {reply}. "
+            f"What that round changed: {changes.outline(root, name, target, target['project'])}. "
+            "Review read only. For every issue give the trigger, file and line, impact and how to "
+            "reproduce it. Finding defects still counts as done."
         )
     if task["history"]:
         last = task["history"][-1]
         folder = batch.round_dir(root, ident, last)
         if last["state"] == "handed_over":
             lines.append(
-                f"上一轮由 {last['member']} 执行，中途退出，原因为 {last['note']}。"
-                f"可能留下未完成的改动，{changes.outline(root, ident, last, task['project'])}。"
-                f"先核对现状再继续，不要当作已完成。上一轮目录 {folder} 只读。"
+                f"The last round was done by {last['member']}, who left midway. Reason: {last['note']}. "
+                "It may have left unfinished changes: "
+                f"{changes.outline(root, ident, last, task['project'])}. "
+                f"Check what is there before you go on, and do not treat it as finished. "
+                f"The folder of that round is read only: {folder}"
             )
         else:
-            lines.append(f"上一轮由 {last['member']} 完成，目录 {folder} 只读。")
+            lines.append(f"The last round was done by {last['member']}. Its folder is read only: {folder}")
     return "\n".join(lines)
 
 
@@ -350,22 +381,27 @@ def verify(root, data, ident):
     task = data["tasks"][ident]
     if "members" not in data:
         return
-    require(task.get("member"), f"{ident} 尚未分配，先用 schedule --apply")
+    require(task.get("member"), f"{ident} has no member yet, run schedule --apply first")
     member = data["members"][task["member"]]
-    require(member.get("block") == task["block"] and not member.get("closed"), "成员终端已更换")
+    require(
+        member.get("block") == task["block"] and not member.get("closed"), "the member has another pane now"
+    )
     for name, seen in task["upstream"].items():
         other = data["tasks"][name]
         wanted = "review" if name == task.get("review_of") else "accepted"
         # A ticket that may already be out can only be finished, so don't stop its Enter.
         if task["state"] == "prepared":
-            require(other["state"] == wanted, f"上游 {name} 状态已变为 {other['state']}")
-        require(version(root, name, other) == seen, f"上游 {name} 的交付版本已变化")
+            require(other["state"] == wanted, f"{name}, which this builds on, is now {other['state']}")
+        require(version(root, name, other) == seen, f"{name}, which this builds on, has another version now")
 
 
 def release(root, data, ident):
     """Take back a ticket that was assigned but never typed."""
     task = data["tasks"][ident]
-    require(task["state"] == "prepared" and task.get("member"), "只能收回已分配但未投递的工单")
+    require(
+        task["state"] == "prepared" and task.get("member"),
+        "only a ticket that was assigned but never sent can be taken back",
+    )
     if task["history"] and not task.get("review_of"):
         task["pinned"] = task["member"]
     for field in ("member", "upstream", "reviewed", "ticket", *PANE_FIELDS):
@@ -380,12 +416,16 @@ def transfer(root, data, ident, note, to):
     waiting = task["state"] == "planned" and task.get("pinned")
     old = task.get("member") or task.get("pinned")
     if to:
-        require(to in data["members"] and to != old, f"替补成员无效 {to}")
+        require(to in data["members"] and to != old, f"not a valid replacement {to}")
         require(
-            to in candidates(data, ident, free=True), f"{to} 不在用户认可的候选成员中，或不能审查自己的改动"
+            to in candidates(data, ident, free=True),
+            f"{to} is not an eligible member the user agreed to, or would review its own work",
         )
     if not waiting:
-        require(task["state"] in monitor.DELIVERED, "只交接已投递、尚未交回的任务")
+        require(
+            task["state"] in monitor.DELIVERED,
+            "only a task that was sent and not delivered can be handed over",
+        )
         changes.finish(root, data, ident)
         folder = batch.round_dir(root, ident, task)
         left = [n for n in ("ack.json", "progress.json", "reply.tmp") if os.path.lexists(folder / n)]
@@ -407,9 +447,9 @@ def transfer(root, data, ident, note, to):
         "round": task["round"],
         "from": old,
         "candidates": others,
-        "next": "用 schedule --apply 交给替补"
+        "next": "Run schedule --apply to give it to the replacement"
         if others
-        else f"没有其他候选成员。重新启动 {old}，或请用户决定",
+        else f"No other eligible member. Start {old} again, or ask the user to decide",
     }
 
 
@@ -427,12 +467,15 @@ def integrate(root, data, result, note, affected):
     """Record the host's own check of the whole. Accepting every part doesn't imply it."""
     note = one_line(note)
     open_tasks = [i for i, t in data["tasks"].items() if t["state"] not in SETTLED]
-    require(not open_tasks, f"还有未验收的任务 {open_tasks}")
+    require(not open_tasks, f"some tasks are not accepted yet {open_tasks}")
     unknown = [i for i in affected if data["tasks"].get(i, {}).get("state") != "accepted"]
-    require(not unknown, f"受影响任务必须是已验收的任务 {unknown}")
-    require((result == "failed") == bool(affected), "失败时用任务编号列出受影响的任务，通过时不列")
+    require(not unknown, f"affected tasks must be accepted ones {unknown}")
+    require(
+        (result == "failed") == bool(affected),
+        "name the affected tasks when it failed, and none when it passed",
+    )
     versions = {i: t["round"] for i, t in data["tasks"].items() if t["state"] == "accepted"}
-    require(versions, "没有已验收的任务")
+    require(versions, "no task is accepted")
     entry = {"at": now().isoformat(timespec="seconds"), "result": result, "note": note}
     entry.update(affected=affected, versions=versions)
     data.setdefault("integration", []).append(entry)
@@ -440,5 +483,7 @@ def integrate(root, data, result, note, affected):
     return {
         "batch": str(root),
         "integration": integration(data),
-        "next": "用 revise 重新打开受影响的任务，修复后重新集成" if affected else "可以 report 和 archive",
+        "next": "Reopen the affected tasks with revise, then integrate again"
+        if affected
+        else "Run report and archive",
     }

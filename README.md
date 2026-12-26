@@ -1,51 +1,53 @@
 <div align="center">
 
-<img src="skills/rex-team/assets/icon.svg" width="88" alt="rex-team 图标">
+<img src="skills/rex-team/assets/icon.svg" width="88" alt="rex-team icon">
 
 # rex-team
 
-**让多个 AI 编程 Agent 在 REX 终端里组队干活**
+**Let several AI coding agents work as a team in the REX terminal**
 
-一个 Agent 当主持人，负责开终端、派工单、收回执、复核，最后给你一份汇总。
+One agent is the host. It opens terminals, hands out tickets, collects and reviews the replies, and gives you one summary.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2EC9B0.svg)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent-Skill-2EC9B0.svg)](skills/rex-team/SKILL.md)
 
+English | [简体中文](README.zh-CN.md)
+
 </div>
 
-## 快速安装
+## Quick install
 
 ```bash
 npx skills add james-6-23/rex-team -g -y
 ```
 
-在任意目录运行即可，不用先克隆仓库。它会检测本机已安装的 Agent 并全部装上，装完重启已打开的 Agent 会话。
+Run it in any folder, there is no need to clone the repository. It finds the agents on your machine and installs the skill for all of them. Restart agent sessions that are already open.
 
-- `-g`：装到用户目录，对所有项目生效
-- `-y`：跳过勾选和确认
+- `-g`: install for your user, so it works in every project
+- `-y`: skip the selection and confirmation
 
 > [!NOTE]
-> 安装工具需要 Node.js。主持人需要 [REX](https://www.superlogical.com/rex/docs/automate/agent-skill)、Python 3.9+（macOS 或 Linux，仅用标准库）和至少一种下表中的 CLI。成员只需能读工单、写回执。
+> The installer needs Node.js. The host needs [REX](https://www.superlogical.com/rex/docs/automate/agent-skill), Python 3.9+ (macOS or Linux, standard library only) and at least one CLI from the table below. Members only need to be able to read a ticket and write a reply.
 
 <details>
-<summary>想自己指定装到哪些 Agent？</summary>
+<summary>Want to choose which agents get it?</summary>
 
-用 `-a` 写明，例如只装 Claude Code 和 Codex：
+Name them with `-a`, for example only Claude Code and Codex:
 
 ```bash
 npx skills add james-6-23/rex-team -g -y -a claude-code codex
 ```
 
-也可以去掉 `-y`，在界面里用空格勾选：
+Or leave out `-y` and tick them with the space bar:
 
-- **不用勾**：Codex、OpenCode、Pi、Grok、Antigravity CLI（`agy`）归在顶部的 Universal 里，会自动安装
-- **要确认已勾上**：Claude Code，以及 Antigravity 桌面版（和 `agy` 是两个选项）。安装工具会沿用你上次的选择，可能漏掉它们
+- **No need to tick**: Codex, OpenCode, Pi, Grok and Antigravity CLI (`agy`) belong to Universal at the top and are installed automatically
+- **Make sure these are ticked**: Claude Code, and the Antigravity desktop app (a separate entry from `agy`). The installer remembers your last selection and may leave them out
 
 </details>
 
-## 支持的 Agent
+## Supported agents
 
-| Agent | 启动命令 |
+| Agent | Command |
 |---|---|
 | Claude Code | `claude` |
 | Codex | `codex` |
@@ -54,163 +56,168 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex
 | Pi | `pi` |
 | Grok | `grok` |
 
-每一个都可以当主持人，也可以当成员。
+Each of them can be the host or a member.
 
-## 怎么用
+## How to use it
 
-在 REX 终端里启动任意一个 Agent，直接说需求：
+Start any agent in a REX terminal and say what you need:
 
 ```text
-用 rex-team 让 Claude 审查实现、Codex 审查测试，最后汇总结论
+Use rex-team to have Claude review the implementation and Codex review the tests, then sum up the findings
 ```
 
 ```text
-用 rex-team 开一场圆桌，讨论批量请求该怎么限流
+Use rex-team to hold a round table on how to rate limit batch requests
 ```
 
-在 Claude Code 里也可以输入 `/rex-team` 加上需求。
+In Claude Code you can also type `/rex-team` followed by your request.
 
-### 开工前先问你一次
+### Works in your language
 
-没指定成员时，主持人会查看本机装了哪些 CLI，用当前 Agent 自带的提问工具给出几种搭配，你选一个就开工。例如：
+Ask in English and the questions, pane titles, replies and report are in English. Ask in Chinese and they are in Chinese. In other languages you can ask the same way. Questions, pane titles and replies follow your language, while the headings of the report are in English. To use a language other than the one you are writing in, just say so.
 
-| 选项 | 分工 |
+### It asks once before it starts
+
+If you have not named members, the host checks which CLIs are installed and suggests a few teams with the question tool of its agent. Pick one and it starts. For example:
+
+| Option | Who does what |
 |---|---|
-| **Claude + Codex（推荐）** | Claude 审实现，Codex 跑测试 |
-| **Codex ×1** | 更省额度，一人通审 |
-| **Claude + Codex + OpenCode** | 覆盖更广，再加一个首次使用者视角 |
+| **Claude + Codex (recommended)** | Claude reviews the implementation, Codex runs the tests |
+| **Codex ×1** | Uses less quota, one member reviews everything |
+| **Claude + Codex + OpenCode** | Wider coverage, adding the view of a first-time user |
 
-也可以自己写，比如“Claude ×2 加 agy”。上表是派活示例，圆桌至少两名成员，只有一种 CLI 时也能开两个独立终端。协作方式和终端位置会在同一次提问里问完，你已经说过的不会再问。需要提问时，收到答复后才会启动成员。
+You can also type your own, such as "Claude ×2 and agy". The table shows a dispatch. A round table needs at least two members, and with only one CLI installed it can open two separate terminals. The way of working and the terminal placement are part of the same question, and nothing you have already said is asked again. When it has to ask, it starts members only after you answer.
 
-如果当前 Agent 没有可用的提问工具（例如没装提问扩展的 Pi），会改用一句话给出建议，等你确认。
+If the agent has no question tool, such as Pi without a question extension, it proposes an arrangement in one sentence and waits for you to confirm.
 
-### 随时查看进度，中断后接着做
+### Check progress at any time, continue after an interruption
 
 ```text
-用 rex-team 看看现在谁在做什么，哪里需要我处理
+Use rex-team to show who is doing what and where I am needed
 ```
 
 ```text
-用 rex-team 接着做上次没完成的批次
+Use rex-team to continue the batch that was not finished last time
 ```
 
-- **看进度**：列出每个成员的任务、轮次、耗时、最近进展，以及等待授权、已退出、超期等需要留意的情况。
-- **先到先审**：哪位成员先交回执就先复核哪份。有人卡在弹窗或意外退出时，主持人会提前知道。
-- **接着做**：核对原来的终端、工单和回执后再继续，不重复启动成员，不重复派单，已验收的直接跳过。有多个未完成批次时会让你选。
-- **汇总归档**：生成含结论、证据路径、耗时和未决项的报告。归档只做登记，不删除任何文件。
+- **Progress**: every member's task, round, time taken and latest progress, plus anything that needs attention, such as waiting for permission, having exited or being overdue.
+- **First in, first reviewed**: whichever reply arrives first is reviewed first. The host finds out early when a member is stuck at a dialog or exits unexpectedly.
+- **Continuing**: the original terminals, tickets and replies are checked before anything goes on. No member is started twice, no ticket is sent twice, and accepted work is skipped. With several unfinished batches you choose.
+- **Report and archive**: a report with outcomes, evidence paths, time taken and open items. Archiving only makes a record and deletes no files.
 
-### 两种协作方式
+### Two ways of working
 
-可以只用一种，也可以先开圆桌定方案，再派活实现。
+Use either one, or settle the plan at a round table first and then dispatch the implementation.
 
-| | 派活 | 圆桌 |
+| | Dispatch | Round table |
 |---|---|---|
-| 适合 | 能拆开、各自验收的工作 | 方案有分歧、需要做决定的问题 |
-| 成员 | 各做各的任务 | 拿到相同事实，从不同角度独立判断 |
-| 结果 | 逐项复核后的产物汇总 | 推荐方案、关键证据、代价和保留意见 |
+| Good for | Work that can be split and accepted separately | Questions with disagreement that need a decision |
+| Members | Each does its own task | All get the same facts and judge independently from different angles |
+| Result | A summary of outputs, reviewed one by one | A recommendation, key evidence, costs and remaining objections |
 
-### 两个人做六件事
+### Two members, six tasks
 
-任务比成员多、有先后顺序，或想让成员互相审查时，直接说就行：
+When there are more tasks than members, an order to follow, or you want members to review each other, just say so:
 
 ```text
-用 rex-team 让 Claude 定接口并写后端，Codex 写前端，互相审查，最后联调
+Use rex-team to have Claude define the API and write the backend, Codex write the frontend, review each other, then integrate
 ```
 
-主持人会先检查有没有循环依赖和写入冲突，再按顺序派单。成员做完一项就接下一项，写同一处文件的任务自动排队。安排了审查的改动，审查通过前不能验收，返工后要重新审查，除非你同意放弃这项审查。每一轮改了哪些文件、有没有超出约定范围，都会记录下来（被 `.gitignore` 忽略的文件除外）。有人中途退出时，确认它真的停了，再从你同意的成员里选人接手。最后主持人还要跑一次整体检查，通过才算完成。想知道某项任务为什么还没开始，直接问就行。
+The host first checks for circular dependencies and conflicting writes, then sends the tickets in order. A member that finishes one task takes the next, and tasks that write the same files wait for each other. A change with a planned review cannot be accepted before the review passes, and is reviewed again after rework, unless you agree to drop the review. It is recorded which files each round changed and whether that went beyond the agreed scope, except for files ignored by `.gitignore`. When someone leaves midway, the host makes sure it has really stopped and then picks a replacement among the members you agreed to. At the end the host runs one check of the whole, and only when that passes is it done. To find out why a task has not started, just ask.
 
-### 成员终端放在哪里
+### Where the members' terminals go
 
-需要新开终端而你没说位置时，可以选下面三种。只说“新 tab”或“分屏”也行，分别按第一种和第三种处理。
+When new terminals are needed and you have not said where, there are three choices. Just saying "new tab" or "split" works too and means the first and the third.
 
-- **每个成员一个新 tab**：互不挤占，适合人多或窗口较小时
-- **一个新 tab 内分屏**：当前 tab 不变，又能同时看到所有成员，适合三人及以上
-- **当前 tab 分屏**：主持人占左边一列，适合一两个成员。主持人认不出自己在哪个终端时，不会提供这一项
+- **A new tab per member**: nobody gets squeezed, good for many members or a small window
+- **Split inside one new tab**: your current tab stays as it is and you see all members at once, good for three or more
+- **Split the current tab**: the host keeps the left column, good for one or two members. It is not offered when the host cannot tell which terminal it is in
 
-每个窗格的标题写明成员的职责和所用 CLI，例如“账单实现 · Codex”“安全审查 · Claude”。
+The title of each pane says what the member is responsible for and which CLI it uses, such as "Ledger · Codex" or "Security review · Claude".
 
-分屏会按人数和窗口大小自动排成均匀的网格。例如窗口为 167×53 时，六名成员在新 tab 里排成三列两行，在当前 tab 则是主持人一列、成员两列三行。放不下时，主持人会先提醒你换一种方式。
+Splits are arranged in an even grid by the number of members and the window size. In a 167×53 window, six members get three columns and two rows in a new tab. In the current tab the host gets one column and the members two columns and three rows. If they do not fit, the host suggests another way first.
 
-## 工作流程
+## How it works
 
 ```mermaid
 flowchart LR
-    U([你]) -->|提需求| H[主持人]
-    H -.->|询问组合| U
-    H -->|工单 task.md| A[成员 A]
-    H -->|工单 task.md| B[成员 B]
-    A -->|回执 reply.md| R{主持人复核}
-    B -->|回执 reply.md| R
-    R -->|不通过，派活最多追加两轮，圆桌一轮| H
-    R -->|通过| D([汇总交付])
+    U([You]) -->|request| H[Host]
+    H -.->|asks about the team| U
+    H -->|ticket task.md| A[Member A]
+    H -->|ticket task.md| B[Member B]
+    A -->|reply reply.md| R{Host reviews}
+    B -->|reply reply.md| R
+    R -->|rejected, up to two extra rounds for a dispatch, one for a round table| H
+    R -->|accepted| D([Summary])
 ```
 
-- **工单自带规则**：没装这个 Skill 的成员也能照着执行。
-- **回执不等于通过**：成员说完成后，主持人还要核对证据和改动范围。
-- **过程可追溯**：每个批次用 `batch.json` 保存状态，自动生成 `index.md`。每轮的工单、回执和复核记录分别保留。
+- **Tickets carry the rules**: members without this skill can follow them too.
+- **A reply is not acceptance**: after a member says it is done, the host still checks the evidence and what was changed.
+- **Everything can be traced**: every batch keeps its state in `batch.json` and generates `index.md`. Tickets, replies and reviews of every round are kept separately.
 
-主持人用 [操作脚本](skills/rex-team/references/operations.md) 管理批次，在仓库根目录运行以下命令可检查本机环境和查看用法。两条命令都不会启动成员。
+The host manages batches with the [operations script](skills/rex-team/references/operations.md). Run these in the repository root to check your environment and see the usage. Neither starts a member.
 
 ```bash
 python3 skills/rex-team/scripts/rex_team.py doctor
 python3 skills/rex-team/scripts/rex_team.py --help
 ```
 
-## 使用前须知
+## Before you use it
 
 > [!IMPORTANT]
-> 每个成员都是真实运行的 CLI，会消耗对应账号的额度，工单内容也会发送给相应的模型。
+> Every member is a real CLI that uses the quota of its account, and the content of tickets is sent to the model concerned.
 
-- **弹窗**：成员启动时的目录信任弹窗默认自动选信任，该目录里的配置可能随之自动运行，各 CLI 也会记住这个选择。请只在你信任的目录里使用，或让主持人改为由你确认。登录、权限和命令执行类弹窗始终由你处理。
-- **定位**：主持人无法确认自己所在的终端时，不会猜测分屏位置。每次投递前会核对会话、成员终端、前台进程、工作目录和输入框。输入框里有你没发出的草稿时，不会投递，也不会关闭终端。
-- **文件**：任务记录保存在 `~/.local/state/rex-team/`，不会自动清理。
-- **终端**：任务完成后，只关闭本批新开且已空闲的终端，不会动你自己开的。
+- **Dialogs**: folder trust dialogs at startup are answered with trust by default. Configuration in that folder may then run automatically, and each CLI remembers the choice. Use it only in folders you trust, or ask the host to leave the confirmation to you. Logins, permissions and commands are always up to you.
+- **Targeting**: when the host cannot tell which terminal it is in, it does not guess where to split. Before every ticket it checks the session, the member's terminal, foreground process, folder and input box. If the input box holds a draft you have not sent, it neither sends a ticket nor closes the terminal.
+- **Files**: records are kept in `~/.local/state/rex-team/` and are not cleaned up automatically.
+- **Terminals**: when the work is done it closes only idle terminals opened by this batch, never your own.
 
-## 更新与卸载
+## Update and uninstall
 
 ```bash
-npx skills update rex-team -g   # 更新
-npx skills remove rex-team -g   # 卸载
+npx skills update rex-team -g   # update
+npx skills remove rex-team -g   # uninstall
 ```
 
-## 项目结构
+## Project layout
 
 ```text
 skills/rex-team/
-├── SKILL.md              角色判断、主持人准备、成员交付规则
-├── agents/openai.yaml    Codex 等产品的展示信息
-├── assets/               图标、工单与回执模板
+├── SKILL.md              roles, preparing as host, language, delivery rules for members
+├── agents/openai.yaml    display details for Codex and other products
+├── assets/               icon, ticket and reply templates
 ├── scripts/
-│   ├── rex_team.py       主持人命令入口
-│   ├── terminal.py       REX 定位、启动、投递、关闭
-│   ├── layout.py         分屏网格与窗格大小
-│   ├── style.py          按颜色区分输入框里的提示和草稿
-│   ├── batch.py          批次索引、工单和轮次
-│   ├── monitor.py        回执、接单和进展的校验
-│   ├── live.py           实时状态与事件等待
-│   ├── recover.py        查找批次、生成恢复清单
-│   ├── report.py         汇总报告与归档
-│   ├── pool.py           依赖、写入冲突与分配规则
-│   ├── schedule.py       成员池派单
-│   └── changes.py        每轮改动清单
+│   ├── rex_team.py       command-line entry point for the host
+│   ├── terminal.py       finding, launching, sending to and closing REX terminals
+│   ├── layout.py         split grid and pane sizes
+│   ├── style.py          tells hints from drafts in the input box by colour
+│   ├── batch.py          batch index, tickets and rounds
+│   ├── monitor.py        checks replies, acknowledgements and progress
+│   ├── live.py           live status and waiting for events
+│   ├── recover.py        finds batches and lists how to continue
+│   ├── report.py         report and archive
+│   ├── words.py          wording of the report in English and Chinese
+│   ├── pool.py           dependencies, write conflicts and assignment
+│   ├── schedule.py       sends the tickets of a member pool
+│   └── changes.py        what each round changed
 └── references/
-    ├── assemble.md       组队询问：成员组合、协作方式、终端位置
-    ├── dispatch.md       派活、验收与任务状态
-    ├── discussion.md     圆桌讨论
-    └── operations.md     REX 终端操作
+    ├── assemble.md       asking about members, way of working and placement
+    ├── dispatch.md       dispatch, acceptance and task states
+    ├── discussion.md     round table
+    └── operations.md     operating the REX terminal
 ```
 
-## 本地测试
+## Running the tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 REX_TEAM_TEST_LIVE=1 python3 -m unittest discover -s tests -v
 ```
 
-第一条运行模拟测试。第二条还会在临时目录启动独立的 REX 服务，用本地测试程序验证建窗、分屏网格、投递、收件、成员池派单、替补交接、中断恢复、事件断线和关闭。不会连接日常使用的会话，也不调用模型。
+The first command runs the simulated tests. The second also starts a separate REX service in a temporary folder and uses a local test program to check opening panes, the split grid, sending, collecting, scheduling a pool, handing over, resuming, losing events and closing. It does not touch your everyday sessions or call any model.
 
-已在 macOS 的 Rex 1.0.1 上用六种 CLI 实测派活，用 Claude、OpenCode 和 Grok 实测圆桌，两次都包含一次启动中断后的恢复。成员池用 Claude 和 Codex 实测了六项任务，包含一次拒收、修复和复验。中途关闭 Codex 和 OpenCode 的终端，再由 Claude 接手，也已实测。六种 CLI 在当前 tab 同屏启动和排布，以及空输入框与草稿的区分也已实测。模拟测试另在 Linux 容器里跑过。跨主机恢复、Linux 上的真实 Rex 和 CLI，以及更新版 Rex 才有的一次性提交，目前只经过模拟测试或尚未验证。
+Dispatch has been tested for real with six CLIs on Rex 1.0.1 for macOS, and round tables with Claude, OpenCode and Grok, both including a resume after an interrupted launch. A pool of Claude and Codex went through six tasks with one rejection, fix and second review. Closing the terminals of Codex and OpenCode midway and having Claude take over has been tested too, as have starting and arranging six CLIs in one tab and telling an empty input box from a draft. The simulated tests have also run in a Linux container. Resuming across machines, real Rex and CLIs on Linux, and submitting in one go, which only newer versions of Rex support, have only been simulated or not been tested yet.
 
-## 许可证
+## License
 
 [MIT](LICENSE)

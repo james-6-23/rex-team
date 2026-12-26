@@ -1,69 +1,71 @@
-# 组队询问
+# Assembling the team
 
-启动成员前，由主持人用当前 Agent 的提问工具一次问清成员组合、协作方式和终端位置。只问用户没说过且会改变做法的项。全部已说明时不问，用一句话复述安排后直接开始。成员收到工单时不问。
+Before starting members, the host uses the question tool of its own agent to settle members, way of working and terminal placement in one go. Ask only about what the user has not said and what would change what you do. If everything is settled, do not ask. Repeat the arrangement in one sentence and start. A member that received a ticket does not ask.
 
-## 先准备再问
+Write the questions and options in the user's language. The examples below are in English only for illustration.
 
-1. 先拆出可独立验收的任务或需要的审查视角，再决定人数。
-2. 检查本机有哪些 CLI，只把找到的放进选项。找到程序不代表已登录或有余量，启动后以画面为准。
+## Prepare before asking
 
-按 [REX 操作](operations.md) 执行 doctor。它只检查当前 PATH。若用户说明已安装，核实目标主机和交互 shell 配置，必要时用 `zsh -ic 'whence -p claude'` 核实指定程序，并在 launch 时加 --interactive。沙箱或远程主机可能与本地 PATH 不同。
+1. Break the work into tasks that can be accepted separately, or into the review angles needed, and only then decide how many members.
+2. Check which CLIs this machine has and offer only those. A program being found does not mean it is logged in or has quota left. Go by the screen after it starts.
 
-## 问什么
+Run doctor as described in [REX operations](operations.md). It checks only the current PATH. If the user says a CLI is installed, check the target machine and the interactive shell setup. If needed, verify the program with `zsh -ic 'whence -p claude'` and add --interactive to launch. A sandbox or remote host may have a different PATH.
 
-放在同一次提问里，最多三题，每题 2 到 4 个选项。推荐项放首位并标明“推荐”。
+## What to ask
 
-| 问题 | 何时问 | 选项 |
+Put everything into one call, at most three questions with 2 to 4 options each. Put the recommended option first and label it as recommended.
+
+| Question | When to ask | Options |
 |---|---|---|
-| 成员组合 | 用户没指定成员 | 2 到 4 个现成组合，单选 |
-| 协作方式 | 派活和圆桌都说得通 | 派活、圆桌、先圆桌再派活 |
-| 终端位置 | 要新建终端且用户没说位置 | 见下方三种 |
+| Members | The user has not named members | 2 to 4 ready-made teams, single choice |
+| Way of working | Both dispatch and round table make sense | Dispatch, round table, round table then dispatch |
+| Terminal placement | New terminals are needed and the user has not said where | The three kinds below |
 
-成员组合给现成搭配，不让用户逐个勾选 CLI，因为选项数量有限，且每个成员要对应具体分工。
+Offer ready-made teams instead of letting the user tick CLIs one by one, because options are limited and every member needs a specific job.
 
-- 标签写成员，如“Claude + Codex”。说明写各自做什么，如“Claude 审实现，Codex 跑测试”。
-- 人数跟着任务走，通常两到三人，不为凑数加人。审查和圆桌优先搭配不同厂商的模型，以减少相同盲点。
-- 选项之间要有实际差别，例如推荐搭配、最省的搭配、覆盖最全的搭配。单项派活可以只选一人。圆桌（含先圆桌再派活）至少两名成员、两个独立新 block，主持人不计入。只有一种 CLI 时可选同一 CLI ×2。若同一问卷允许选圆桌，所有组合都要满足最低人数。用户明确只要一人时说明可改成单人审查，不能直接加人。
-- 同一 CLI 可以出现多次，写成“Claude ×2”。
-- 检测到的 CLI 达到四种时给满 4 个组合，并尽量让不同 CLI 都出现，不为此加人或凑出没有实际差别的组合。
-- 组合没用到的已检测 CLI 要在题目里点名，并说明可以自己填写组合，如“另检测到 agy、Pi、Grok，可直接输入想要的组合”。提问工具不支持自由填写时，改为提示用户在对话里说明。全部用到时只提示可自填。
-- 题目里说明会消耗对应账号额度，并把哪些内容提供给相应模型。
-- 没有实测依据时不宣称某个模型更擅长某事。
+- The label names the members, such as "Claude + Codex". The description says who does what, such as "Claude reviews the implementation, Codex runs the tests".
+- The number of members follows the task, usually two or three. Do not add people to fill seats. For reviews and round tables prefer models from different vendors, to share fewer blind spots.
+- Options must really differ, for example the recommended team, the cheapest one and the one with the widest coverage. A single task may need only one member. A round table, including round table then dispatch, needs at least two members in two separate new blocks, not counting the host. If there is only one CLI, the same CLI ×2 is fine. If the same questionnaire allows a round table, every team must meet that minimum. If the user clearly wants one person, explain that it can become a review by one member, and do not add people yourself.
+- The same CLI may appear more than once, written as "Claude ×2".
+- When four or more CLIs are found, offer 4 teams and try to have different CLIs appear in them. Do not add people for this or make up teams that do not really differ.
+- Name in the question the CLIs that were found but appear in no team, and say that the user can type a team of their own, such as "agy, Pi and Grok are also available, just type the team you want". If the question tool takes no free text, tell the user to say it in the chat. If every CLI already appears, only mention that a custom team can be typed in.
+- Say in the question that this uses quota of the accounts involved, and which content will be given to those models.
+- Do not claim that one model is better at something without measurements.
 
-终端位置有三种，按推荐组合的人数和 doctor 返回的 room 决定推荐项。
+There are three placements. Choose the recommended one by the size of the recommended team and the room that doctor returns.
 
-- 在当前 tab 分屏。主持人占左边一列，一两人且不超过 room.here 时推荐。
-- 一个新 tab，成员在其中分屏。当前 tab 保持不变，又能同时查看成员，三人及以上且不超过 room.shared 时推荐。
-- 每个成员一个新 tab。互不挤占，人数超过上面的上限时推荐。
+- Split the current tab. The host keeps the left column. Recommended for one or two members within room.here.
+- One new tab with the members split inside it. The current tab stays as it is and all members are visible at once. Recommended for three or more members within room.shared.
+- A new tab per member. Nobody gets squeezed. Recommended when the team exceeds the limits above.
 
-人数超过上限的分屏方式仍可列出，但要在说明里写明每格会很小。各组合人数不同时，按人数最多的组合核对。
+A split beyond the limit may still be listed, but its description must say that the panes will be small. When teams differ in size, check against the largest.
 
-用户只说“新 tab”按每个成员一个新 tab 处理，只说“分屏”按在当前 tab 分屏处理。只复用现有终端时不问位置。主持人无法确认自己所在的 block 时，不提供“当前 tab 分屏”，更不能拿焦点窗口代替。用户已指定分屏但位置不明时，请其指定会话及锚点。会话已确认而主持人位置未知时，可选择两种新 tab 布局。
+If the user only says "new tab", give every member a new tab. If the user only says "split", split the current tab. Do not ask about placement when only existing terminals are reused. When the host cannot confirm which block it is in, do not offer to split the current tab, and never use the focused window instead. If the user asked for a split but the place is unclear, ask them to name the session and the pane to split beside. If the session is confirmed but the host's position is unknown, both layouts with new tabs are available.
 
-## 用什么问
+## Which tool to ask with
 
-以当前会话实际列出的工具为准，下表仅供查找。
+Go by the tools actually listed in the current session. This table only helps to find them.
 
-| 主持人 | 提问工具 |
+| Host | Question tool |
 |---|---|
 | Claude Code | AskUserQuestion |
 | OpenCode | question |
 | Antigravity CLI | ask_question |
 | Grok | ask_user_question |
-| Codex | 默认模式用 request_user_input_async，计划模式用 request_user_input |
-| Pi | 无内置工具，装了提问扩展时用扩展 |
+| Codex | request_user_input_async in default mode, request_user_input in plan mode |
+| Pi | None built in. Use an extension if one is installed |
 
-异步提问工具（如 Codex 的）发出后不会暂停主持人，界面上还可能有倒计时。等待期间最多核对一次任务范围和项目现状，不替成员做任务，不建批次目录，不启动成员。随后仍无答复就结束本轮，等用户回来。
+An asynchronous question tool, such as the one in Codex, does not pause the host, and the interface may show a countdown. While waiting, check the task scope and the state of the project at most once. Do not do the members' work, create a batch folder or start members. If there is still no answer, end this turn and wait for the user to come back.
 
-没有可用工具时，不用文字罗列选择题。用一句话给出完整的推荐安排并请用户确认或修改，然后结束本轮等待答复。例如：
+Without any usable tool, do not list the multiple-choice questions as text. Propose one complete arrangement in a sentence, ask the user to confirm or change it, then end the turn and wait. For example:
 
-> 建议 Claude 审实现、Codex 跑测试，在当前 tab 分屏，会消耗两边账号的额度。可以的话回“好”，想换成员或位置直接说。
+> I suggest Claude reviews the implementation and Codex runs the tests, split in the current tab. This uses quota of both accounts. Reply "ok" to start, or tell me which members or placement you prefer.
 
-## 处理答复
+## Handling the answer
 
-- 用户自己填写的组合优先于选项。成员明确而分工没写时，由主持人分配并在开始时说明。
-- 点名的 CLI 不存在或无法登录时，说明情况并给出一个替代方案，等用户同意，不静默替换。
-- 取消、超时或没有答复都不等于同意，不启动成员，也不反复弹出同一问题。
-- 有的工具可以逐题跳过。跳过成员组合按没有答复处理。选了成员但跳过协作方式或位置，就用推荐项并在复述时说明。
-- 答复后用一句话复述成员、分工和位置，随即开始，不再二次确认。
-- 将组合、分工、位置及来源（用户指定或选择）写入批次计划，每人的分工概括成 role，作为窗格标题，让用户一眼看出谁负责什么。同批后续轮次沿用。只有更换成员或增加人数时才再问。
+- A team the user typed takes priority over the options. If the members are clear but not who does what, the host assigns the work and says so when starting.
+- If a named CLI does not exist or cannot log in, explain, offer one alternative and wait for consent. Do not replace it silently.
+- Cancelling, timing out or not answering is not consent. Do not start members, and do not keep raising the same question.
+- Some tools let the user skip single questions. Skipping the members counts as no answer. If the members were chosen but way of working or placement was skipped, use the recommended option and mention it when repeating the arrangement.
+- After the answer, repeat members, jobs and placement in one sentence and start right away without asking again.
+- Record the team, the jobs, the placement and who decided them (named or chosen by the user) in the batch plan. Sum up each member's job as its role, which becomes the pane title, so that the user can see at a glance who is responsible for what. Later rounds of the batch keep this. Ask again only when changing or adding members.
