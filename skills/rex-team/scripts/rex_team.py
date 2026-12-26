@@ -12,6 +12,7 @@ from pathlib import Path
 
 import batch
 import changes
+import gates
 import layout
 import live
 import monitor
@@ -45,7 +46,7 @@ def arguments():
         ("wait", "wait a limited time for the replies of the given tasks, all by default"),
         ("watch", "wait for replies, returning early when a member is stuck or gone"),
         ("handover", "give an unfinished task to a replacement once its member is known to have stopped"),
-        ("integrate", "record the host's own check of the whole batch"),
+        ("integrate", "record the host's own check of the whole batch or a milestone"),
         ("merge", "bring an accepted task from its worktree into the project, uncommitted"),
         ("clean", "remove the worktrees of a finished batch, keeping unmerged work as patches"),
         ("mark", "record that a ticket was taken on, is overdue, or how it was judged"),
@@ -136,6 +137,7 @@ def arguments():
         if name == "integrate":
             p.add_argument("--result", required=True, choices=("passed", "failed"))
             p.add_argument("--note", required=True, help="commands you ran and their results")
+            p.add_argument("--milestone", type=int, help="check up to this milestone, not the whole batch")
         if name == "revise":
             p.add_argument("--instruction", required=True)
         if name == "close":
@@ -251,7 +253,7 @@ def execute(args):
             require(
                 "members" in data and not data.get("archived"), "only for a pool batch that is not archived"
             )
-            return pool.integrate(root, data, args.result, args.note, args.task)
+            return gates.integrate(root, data, args.result, args.note, args.task, args.milestone)
         if command == "clean":
             rex = terminal.Rex(data["server"], data["session"])
             return trees.clean(root, data, {b["block_id"] for b in rex.everywhere()})

@@ -125,6 +125,20 @@ Use rex-team to have Claude define the API and write the backend, Codex write th
 
 The host first checks for circular dependencies and conflicting writes, then sends the tickets in order. A member that finishes one task takes the next, and tasks that write the same files wait for each other. A change with a planned review cannot be accepted before the review passes, and is reviewed again after rework, unless you agree to drop the review. It is recorded which files each round changed and whether that went beyond the agreed scope, except for files ignored by `.gitignore`. When someone leaves midway, the host makes sure it has really stopped and then picks a replacement among the members you agreed to. At the end the host runs one check of the whole, and only when that passes is it done. To find out why a task has not started, just ask.
 
+### Larger projects
+
+For a job with several stages the host first agrees with you on one page: what you get, what is left out, how to tell that it is done, and the milestones on the way. You confirm it once, together with the team.
+
+```text
+Use rex-team to move this service from Express to Fastify. Agree on the goals with me first, then work in milestones
+```
+
+- **Milestones**: the next stage starts only after the host has run the check of the current one and it passed.
+- **Reviewers that dig deeper**: one can look for counterexamples that break the code, another can run the tests again to see whether the results are real. If possible, they use a different CLI than the author.
+- **Final audit**: a member that changed nothing checks the finished project against the list you confirmed. If something is fixed afterwards, it checks again.
+
+This uses more quota, so small jobs are still simply dispatched. The host has to keep running, and not every agent wakes up by itself when a long wait ends, so do not count on days without a look. After an interruption you can continue where it stopped.
+
 ### When members need the same files
 
 Members normally share your working folder, and tasks that write the same files wait for each other. When that gets in the way, for example because two members must change the same files, build competing versions, or you keep editing meanwhile, the host can give each member its own git worktree. It decides that itself and tells you why. You can also ask for it or rule it out:
@@ -208,6 +222,7 @@ skills/rex-team/
 │   ├── report.py         report and archive
 │   ├── words.py          wording of the report in English and Chinese
 │   ├── pool.py           dependencies, write conflicts and assignment
+│   ├── gates.py          larger projects: criteria, milestones and the final audit
 │   ├── trees.py          worktree mode: copies, merging and cleaning up
 │   ├── schedule.py       sends the tickets of a member pool
 │   └── changes.py        what each round changed

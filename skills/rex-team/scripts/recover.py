@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import batch
+import gates
 import live
 import monitor
 import pool
@@ -405,7 +406,8 @@ def resume(directory):
         seen = live.observe_all(data, root, list(data["members"]))
         result["members"] = {m: plan_member(root, data, m, seen[m], panes) for m in data["members"]}
         result["waiting"] = pool.assign(data, seen)[1]
-        result["integration"] = pool.integration(data)
+        result["integration"] = gates.latest(data)
+        result.update({k: data[k] for k in gates.PLAN_FIELDS if k in data})
     if data.get("archived"):
         result["archived"] = data["archived"]
     if data["mode"] == "discussion":

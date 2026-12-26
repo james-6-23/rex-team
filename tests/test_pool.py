@@ -85,8 +85,9 @@ class PoolCase(base.Phase3):
     def mark(self, ident, state="accepted"):
         self.run_cli("mark", task=ident, state=state, note="已复核")
 
-    def integrate(self, result, *affected):
-        return self.run_cli("integrate", task=list(affected), result=result, note="运行全部测试")
+    def integrate(self, result, *affected, milestone=None):
+        fields = {"result": result, "milestone": milestone, "note": "运行全部测试"}
+        return self.run_cli("integrate", task=list(affected), **fields)
 
     def write(self, name, text):
         path = self.project / name

@@ -81,6 +81,40 @@ launch and probe each member once. After that schedule sends the tickets. Withou
 
 The loop is watch, review, mark, then schedule --apply again. Follow the next that is returned. released lists tickets that were assigned, never sent and taken back. For a ticket stuck at sending see "Interruptions and problems". schedule does not send it again. mark and revise take task IDs. launch, probe, adopt and close take member IDs. A member can be closed only when all its tasks are accepted or dropped.
 
+### Larger projects
+
+When to use these is described under "Larger projects" in [Dispatch](dispatch.md). All are optional and need a member pool.
+
+```json
+{
+  "criteria": ["python3 -m app data/ok.csv exits with 0 and prints the plan", "A broken file names line and reason and exits with 2"],
+  "excluded": "No graphical interface, no other currencies",
+  "milestones": [
+    {"goal": "Balances are right for every sample file", "check": "Run the unit tests and compare three samples by hand"},
+    {"goal": "Ready to hand out", "check": "Run every command of the README in a fresh folder"}
+  ],
+  "tasks": [
+    {"id":"T-01","milestone":1,"goal":"Read files","scope":"Write core only","acceptance":"Tests pass","writes":["core"],"eligible_members":["M01"]},
+    {"id":"T-02","review_of":"T-01","focus":"counterexamples","goal":"Break the reader","scope":"Read only","acceptance":"Lists what failed and what held"},
+    {"id":"T-03","milestone":2,"goal":"Add the command line","scope":"Write app only","acceptance":"Tests pass","writes":["app"],"eligible_members":["M01"]},
+    {"id":"T-04","audit":true,"goal":"Check the finished project against the criteria","scope":"Read only","acceptance":"Every criterion has a command and its result"}
+  ]
+}
+```
+
+The rest of the plan stays as above.
+
+- criteria and excluded are what the user agreed to. They go into every ticket and the report.
+- Every task that is not a review or the audit names its milestone, counted from 1. A review belongs to the milestone of the task it reviews, the audit to the last. A task cannot depend on a later milestone.
+- focus goes with review_of and is counterexamples or evidence. Leave it out for an ordinary review.
+- audit needs criteria and a member that no writing task lists in eligible_members, so set that field on all tasks that write. create refuses the plan otherwise. Leave out depends_on, review_of and writes. In worktree mode there is nothing to merge for it.
+
+```sh
+python3 "$RT" integrate "$B" --milestone 1 --result passed --note "Commands you ran and their results"
+```
+
+schedule says when a milestone is ready for its check. Without a passing result its successor stays under waiting. On failure name the tasks as described under "Integration". A change to an earlier milestone makes its result expire. The last milestone has no check of its own, because it is covered by the integration of the whole batch.
+
 ### Worktrees
 
 To give every member its own copy, add `"worktrees": true` next to max_parallel. When to do that is described under "Worktree mode" in [Dispatch](dispatch.md). reads and writes stay relative to the project. Leave out project and reuse. create then returns overlaps instead of serial. launch makes the copy under trees in the batch folder, so CLIs may show a trust dialog for a folder they have not seen before. Claude Code then asks about the whole repository the copy belongs to, and the answer lasts beyond the batch.
@@ -109,7 +143,7 @@ python3 "$RT" integrate "$B" --result passed --note "Commands you ran and their 
 python3 "$RT" integrate "$B" T-02 --result failed --note "What went wrong"
 ```
 
-Can be recorded only once all tasks are accepted or dropped. On failure name the accepted tasks that are affected. Only those can be reopened with revise. When a task gets a new version, the old result expires. Without a passing result for the current version, report does not count as complete.
+Can be recorded only once all tasks are accepted or dropped. On failure name the accepted tasks that are affected. Only those can be reopened with revise. When a task gets a new version, the old result expires. If there is an audit, it has to have seen the current versions before passed can be recorded, and next says when to revise it. Without a passing result for the current version, report does not count as complete.
 
 ## Launching and sending
 

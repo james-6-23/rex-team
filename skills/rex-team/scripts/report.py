@@ -2,6 +2,7 @@
 
 import batch
 import changes
+import gates
 import live
 import monitor
 import pool
@@ -53,6 +54,13 @@ def markdown(root, data, errors):
             body.append(f"- {t('Depends on')}  {names(task['depends_on'])}")
         if task.get("review_of"):
             body.append(f"- {t('Reviews')}  {task['review_of']}")
+        if task.get("focus"):
+            focus = t("counterexamples") if task["focus"] == "counterexamples" else t("evidence")
+            body.append(f"- {t('Focus')}  {focus}")
+        if task.get("audit"):
+            body.append(f"- {t('Final audit of the whole batch')}")
+        if task.get("milestone"):
+            body.append(f"- {t('Milestone')}  {task['milestone']}")
         for item in [*task["history"], task]:
 
             def problem(reason, number=item["round"], ident=ident):
@@ -154,15 +162,37 @@ def markdown(root, data, errors):
     ]
     if data.get("archived"):
         lines.append(f"- {t('Archived')}  {data['archived']['at']}  {data['archived']['note']}")
-    if "members" in data:
-        lines += ["", f"## {t('Integration')}", ""]
+    if data.get("excluded"):
+        lines.append(f"- {t('Not included')}  {data['excluded']}")
+    if data.get("criteria"):
+        lines += ["", f"## {t('Done when')}", ""]
+        lines += [f"{n}. {c}" for n, c in enumerate(data["criteria"], 1)]
+
+    def checks(number=None):
+        rows = []
         for entry in data.get("integration", []):
-            passed = entry["result"] == "passed"
-            outcome = (
-                t("passed") if passed else t("failed, affecting {tasks}", tasks=names(entry["affected"]))
-            )
-            lines.append(f"- {entry['at']}  {outcome}  {entry['note']}")
-        last = pool.integration(data)
+            if entry.get("milestone") == number:
+                passed = entry["result"] == "passed"
+                outcome = (
+                    t("passed") if passed else t("failed, affecting {tasks}", tasks=names(entry["affected"]))
+                )
+                rows.append(f"- {entry['at']}  {outcome}  {entry['note']}")
+        return rows
+
+    if data.get("milestones"):
+        lines += ["", f"## {t('Milestones')}"]
+        for number, stage in enumerate(data["milestones"], 1):
+            lines += ["", f"### {number}. {stage['goal']}", "", f"- {t('Check')}  {stage['check']}"]
+            if number == len(data["milestones"]):
+                lines.append(f"- {t('Checked together with the whole batch, see Integration')}")
+            else:
+                lines += checks(number) or [f"- {t('Not recorded')}"]
+    if "members" in data:
+        lines += ["", f"## {t('Integration')}", "", *checks()]
+        old = gates.outdated_audit(data)
+        if old:
+            gaps.append(t("{task} audited an older version", task=old))
+        last = gates.latest(data)
         if not last or not last["current"]:
             gaps.append(t("the current version has no integration result"))
         elif last["result"] == "failed":
@@ -209,7 +239,7 @@ def archive(directory, note):
             require(not left, f"some tasks are still running or in review, handle them first {left}")
             data["archived"] = {"at": now().isoformat(timespec="seconds"), "note": note}
             batch.save(root, data)
-        extra = {"integration": pool.integration(data)} if "members" in data else {}
+        extra = {"integration": gates.latest(data)} if "members" in data else {}
         return {
             **extra,
             "batch": str(root),

@@ -4,23 +4,25 @@ import os
 
 import batch
 import changes
+import gates
 import monitor
 import trees
 from batch import MEMBER_ID, PANE_FIELDS, TASK_ID, now, one_line, require
 from changes import within
+from gates import needs
 from words import LABELS, say
 
-FIELDS = ("id", "depends_on", "eligible_members", "reads", "writes", "review_of")
+FIELDS = ("id", "depends_on", "eligible_members", "reads", "writes", "review_of", *gates.TASK_FIELDS)
+PLAN_FIELDS = ("max_parallel", "worktrees", *gates.PLAN_FIELDS)
 ACTIVE = ("prepared", *monitor.DELIVERED)
 # Work that is on disk but not settled. Another writer would change what is being judged.
 UNSETTLED = ("review", "failed", "blocked")
-SETTLED = ("accepted", "dropped")
 
 
 def prepare(plan, project, host):
     """Build a batch. Without members this is the original one task, one pane arrangement."""
     if not plan.get("members"):
-        extra = {f for t in plan["tasks"] for f in FIELDS if f in t} | ({"max_parallel"} & set(plan))
+        extra = {f for t in plan["tasks"] for f in FIELDS if f in t} | (set(PLAN_FIELDS) & set(plan))
         require(not extra, f"{sorted(extra)} only work together with members")
         return batch.prepare(plan, project, host)
     require(plan["mode"] == "dispatch", "members of a round table are independent, so it cannot use a pool")
@@ -61,6 +63,7 @@ def prepare(plan, project, host):
         require(places == {data["project"]}, "in worktree mode leave project out of members and tasks")
         trees.check(data["project"])
         data["worktrees"] = True
+    gates.prepare(plan, data)
     check(data)
     return data
 
@@ -87,7 +90,7 @@ def links(spec, item, members):
         found["review_of"] = one_line(spec["review_of"])
         require(not found["writes"], "a review is read only, so writes must be empty")
         found["writes"] = []
-    return found
+    return {**found, **gates.fields(spec)}
 
 
 def locate(project, value):
@@ -117,6 +120,7 @@ def check(data):
         )
         if target:
             require(not tasks[target].get("review_of"), f"{ident} cannot review another review")
+            require(not tasks[target].get("audit"), f"{ident} cannot review the audit")
             if task["reads"] is None:
                 task["reads"] = tasks[target]["writes"]
             require(
@@ -126,7 +130,7 @@ def check(data):
     # Each task is delivered, then accepted. Reviews sit between the two, dependants after both.
     steps = {}
     for ident, task in tasks.items():
-        steps[ident, "delivery"] = [(d, "acceptance") for d in task["depends_on"]]
+        steps[ident, "delivery"] = [(d, "acceptance") for d in needs(data, ident)]
         if task.get("review_of"):
             steps[ident, "delivery"].append((task["review_of"], "delivery"))
         steps[ident, "acceptance"] = [(ident, "delivery"), *((r, "acceptance") for r in reviews(data, ident))]
@@ -185,8 +189,8 @@ def conflict(task, other, lang="en"):
 
 def before(data, ident):
     """Everything that must be delivered before a task can start."""
-    task, found = data["tasks"][ident], set()
-    for name in [*task["depends_on"], *([task["review_of"]] if task.get("review_of") else [])]:
+    task, found = data["tasks"][ident], gates.earlier(data, ident)
+    for name in [*needs(data, ident), *([task["review_of"]] if task.get("review_of") else [])]:
         found |= {name} | before(data, name)
     return found
 
@@ -220,7 +224,10 @@ def blockers(data, ident, lang="en"):
         state = tasks[name]["state"]
         return state if lang == "en" else say(lang, LABELS.get(state, state))
 
-    for name in task["depends_on"]:
+    number = gates.gate(data, ident)
+    if number:
+        found.append(("milestone", say(lang, "waiting for the check of milestone {number}", number=number)))
+    for name in needs(data, ident):
         if tasks[name]["state"] != "accepted":
             text = say(lang, "waiting for {task} to be accepted, now {state}", task=name, state=shown(name))
             found.append(("dependency", text))
@@ -316,7 +323,10 @@ def assign(data, views):
         # Prefer whoever is least needed elsewhere, then plan order.
         others = [i for i in planned if i != ident and not blockers(trial, i)]
         demand = {m: sum(m in candidates(trial, i) for i in others) for m in idle}
-        member = min(idle, key=lambda m: demand[m])
+        # For a review, another CLI than the author's comes first, to share fewer blind spots.
+        target = trial["tasks"].get(trial["tasks"][ident].get("review_of"))
+        kin = {data["members"][m]["agent"] for m in authors(target)} if target else ()
+        member = min(idle, key=lambda m: (data["members"][m]["agent"] in kin, demand[m]))
         chosen.append({"task": ident, "member": member})
         free[member] = f"about to take {ident}"
         trial["tasks"][ident].update(state="prepared", member=member)
@@ -356,6 +366,7 @@ def context(root, data, ident):
             "the host saves your files as they are when you reply and merges them once accepted. "
             "Files git ignores, such as installed dependencies, are not in this copy."
         )
+    lines += gates.brief(data, ident)
     for name in task["depends_on"]:
         reply = batch.round_dir(root, name, data["tasks"][name]) / "reply.md"
         lines.append(f"Prerequisite {name} is accepted. You may read its reply, read only: {reply}")
@@ -369,6 +380,8 @@ def context(root, data, ident):
             "Review read only. For every issue give the trigger, file and line, impact and how to "
             "reproduce it. Finding defects still counts as done."
         )
+        if task.get("focus"):
+            lines.append(gates.FOCUS[task["focus"]])
         if data.get("worktrees"):
             lines.append(
                 "Your copy already shows the delivered version. To see only what it changed, run "
@@ -403,7 +416,7 @@ def context(root, data, ident):
 def allocate(root, data, ident, name):
     """Record the assignment and write its ticket. Nothing is typed yet."""
     task, member = data["tasks"][ident], data["members"][name]
-    links_to = [*task["depends_on"], *([task["review_of"]] if task.get("review_of") else [])]
+    links_to = [*needs(data, ident), *([task["review_of"]] if task.get("review_of") else [])]
     versions = {i: version(root, i, data["tasks"][i]) for i in links_to}
     task.update({k: member[k] for k in PANE_FIELDS if k in member}, member=name, upstream=versions)
     task.pop("pinned", None)
@@ -490,42 +503,4 @@ def transfer(root, data, ident, note, to):
         "next": "Run schedule --apply to give it to the replacement"
         if others
         else f"No other eligible member. Start {old} again, or ask the user to decide",
-    }
-
-
-def integration(data):
-    """The latest integration result and whether it still describes the current versions."""
-    if not data.get("integration"):
-        return None
-    last = data["integration"][-1]
-    fresh = last["versions"] == {i: t["round"] for i, t in data["tasks"].items() if t["state"] != "dropped"}
-    settled = all(t["state"] in SETTLED for t in data["tasks"].values())
-    return {**last, "current": fresh and settled}
-
-
-def integrate(root, data, result, note, affected):
-    """Record the host's own check of the whole. Accepting every part doesn't imply it."""
-    note = one_line(note)
-    open_tasks = [i for i, t in data["tasks"].items() if t["state"] not in SETTLED]
-    require(not open_tasks, f"some tasks are not accepted yet {open_tasks}")
-    waiting = [i for i in data["tasks"] if trees.unmerged(data, i)]
-    require(not waiting, f"accepted work is not merged yet {waiting}")
-    unknown = [i for i in affected if data["tasks"].get(i, {}).get("state") != "accepted"]
-    require(not unknown, f"affected tasks must be accepted ones {unknown}")
-    require(
-        (result == "failed") == bool(affected),
-        "name the affected tasks when it failed, and none when it passed",
-    )
-    versions = {i: t["round"] for i, t in data["tasks"].items() if t["state"] == "accepted"}
-    require(versions, "no task is accepted")
-    entry = {"at": now().isoformat(timespec="seconds"), "result": result, "note": note}
-    entry.update(affected=affected, versions=versions)
-    data.setdefault("integration", []).append(entry)
-    batch.save(root, data)
-    return {
-        "batch": str(root),
-        "integration": integration(data),
-        "next": "Reopen the affected tasks with revise, then integrate again"
-        if affected
-        else "Run report and archive",
     }

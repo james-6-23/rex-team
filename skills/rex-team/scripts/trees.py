@@ -157,7 +157,7 @@ def prepare(root, data, ident, name):
         require(target.get("snap"), f"no saved version of {task['review_of']}, run status first")
         return switch(root, data, name, target["base"], target["snap"])
     last = next((r for r in reversed(task["history"]) if r.get("snap")), None)
-    carry = last and not last.get("merged") and not last.get("conflict")
+    carry = last and not task.get("audit") and not last.get("merged") and not last.get("conflict")
     if carry and tree_of(project, last["snap"]) != tree_of(project, last["base"]):
         base, content = last["base"], last["snap"]
     else:
@@ -185,6 +185,7 @@ def unmerged(data, ident):
         data.get("worktrees")
         and task["state"] == "accepted"
         and not task.get("review_of")
+        and not task.get("audit")
         and not task.get("merged")
     )
 
@@ -195,7 +196,7 @@ def merge(root, data, ident):
     require(
         data.get("worktrees"), "this batch does not use worktrees, its changes are already in the project"
     )
-    require(not task.get("review_of"), "a review has nothing to merge")
+    require(not task.get("review_of") and not task.get("audit"), "a review has nothing to merge")
     require(task["state"] == "accepted", "only accepted work can be merged")
     require(not task.get("merged"), "already merged")
     top = text(project, "rev-parse", "--show-toplevel")

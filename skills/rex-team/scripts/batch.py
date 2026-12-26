@@ -384,31 +384,41 @@ def verify_ticket(root, ident, task):
     return path, key
 
 
+def outdated(data, ident):
+    """A review or audit stays valid for the versions it read. Once one is replaced, look again."""
+    task = data["tasks"][ident]
+    if task["state"] != "accepted":
+        return False
+    if task.get("audit"):
+        return any(data["tasks"][i]["round"] > seen["round"] for i, seen in task["upstream"].items())
+    target = data["tasks"].get(task.get("review_of"))
+    return bool(target) and target["round"] > task["reviewed"]["round"]
+
+
+def named(data, ident):
+    """Whether the last check of this very version failed and named the task as a cause."""
+    version = data["tasks"][ident]["round"]
+    checks = (e for e in reversed(data.get("integration", [])) if e["versions"].get(ident) == version)
+    return ident in next(checks, {"affected": ()})["affected"]
+
+
 def revise(root, data, ident, instruction):
     task = data["tasks"][ident]
-    # A review stays valid for the version it read. Once that version is replaced, look again.
-    target = data["tasks"].get(task.get("review_of"))
-    outdated = task["state"] == "accepted" and target and target["round"] > task["reviewed"]["round"]
-    # A failed integration is the only thing that reopens accepted work, and only what it names.
-    last = (data.get("integration") or [{}])[-1]
-    reopened = (
-        task["state"] == "accepted"
-        and last.get("result") == "failed"
-        and last["versions"].get(ident) == task["round"]
-        and ident in last["affected"]
-    )
-    reopened = reopened or (task["state"] == "accepted" and "conflict" in task)
+    again = outdated(data, ident)
+    # A failed check is the only thing that reopens accepted work, and only what it names.
+    reopened = task["state"] == "accepted" and (named(data, ident) or "conflict" in task)
     require(
-        (task["state"] in ("failed", "blocked", "review") or outdated or reopened) and "receipt" in task,
+        (task["state"] in ("failed", "blocked", "review") or again or reopened) and "receipt" in task,
         "only these can get a new round: a task with a reply that is in review, failed or blocked, a "
-        "review whose target has a newer version, a task named by a failed integration, "
+        "review or audit of a version that was replaced, a task named by a failed integration, "
         "or one that could not be merged",
     )
     if data["mode"] == "discussion":
         require(task["round"] < 2, "a round table allows one follow-up at most")
         task["limit"] = 200
-    elif task["state"] != "blocked" and not outdated:
-        free = ("blocked", "handed_over", *(["accepted"] if target else []))
+    elif task["state"] != "blocked" and not again:
+        judge = task.get("review_of") or task.get("audit")
+        free = ("blocked", "handed_over", *(["accepted"] if judge else []))
         # Redoing work on a newer project is not a second try at the same thing.
         tried = [r for r in task["history"] if r["state"] not in free and "conflict" not in r]
         require(len(tried) < 2 or "conflict" in task, "already had two extra rounds")

@@ -40,6 +40,25 @@ For example, Claude settles the interface, both write one half and review each o
 - When a member leaves with a ticket out, the files it may write are frozen. Make sure it has really stopped, then use handover to pass the task to a replacement. Replacements come only from eligible_members. If nobody fits, ask the user, and do not widen the list yourself. The old round and whatever was left behind go into the new ticket. A late reply to the old round does not count as delivery.
 - Accepting every task does not make the whole batch usable. The host runs one integration check itself against the goal of the batch and records the result with integrate. If it fails, name the affected tasks, have them fixed and reviewed, then integrate again.
 
+## Larger projects
+
+A member pool can carry a project of several stages. Use this when later work builds on earlier work that has to run as a whole first, when the job will take hours rather than minutes, or when the user asks for it. For anything smaller it only costs quota and time, so just dispatch. The host decides, as with worktree mode, and the two can be combined.
+
+**Agree on a brief before anything starts.** Look at the project first, then write one page in the user's language: what will exist afterwards, what is left out (excluded), how anyone can tell that it is done (criteria), the milestones and who does the final audit. Describe results, not how to build them. Every criterion needs a check with a clear answer, such as a command and its expected result. "Works well" is not one. Ask only about gaps that change the result, and suggest an answer for each. Show the brief and let the user confirm it together with the team, see [Assembling the team](assemble.md). If the user changes the goal later, stop, agree on a new brief and create a new batch for what is left.
+
+**Milestones.** Two to four are usually enough. Each ends with something that runs and can be checked, not with "backend finished". Tasks of the next milestone go out only after the host has run the check of the current one in the project and recorded it as passed. If the check fails, name the tasks that caused it, have them fixed and reviewed, then check again. Tell the user briefly at each milestone what works now and what comes next. Do not wait for an answer unless something in the brief no longer holds.
+
+**Reviews with a focus.** An ordinary review reads the change. Two others go further, and a task may have more than one:
+
+- counterexamples: the reviewer tries to break it. Use it for parsing, money, permissions, concurrency, data migration and whatever else is costly when wrong.
+- evidence: the reviewer runs the checks again and looks for skipped, weakened or faked ones. Use it when acceptance rests on tests or measurements that the author wrote.
+
+Do not put both on every task. Where possible schedule picks a reviewer with another CLI than the author's.
+
+**Final audit.** One task with audit goes to a member that has not been given any change. It starts when everything else is accepted, and checks the criteria one by one in the finished project. Plan the team for this: with two members, one of them builds and the other reviews and audits. Accept the audit once its evidence holds, even if it found defects. Then run the integration check yourself, and judge by both. If a defect is confirmed, record the integration as failed with the tasks concerned. After the fix the audit has to look again before the batch can pass.
+
+The team runs only as long as the host does. If your agent is not woken when a background command ends, say so before a long project, and do not promise that it will finish unattended. After an interruption resume shows the brief and which milestone is next.
+
 ## Worktree mode
 
 Every member works in its own copy of the project, a git worktree, and the host merges what it accepts. Whether to use it is the host's decision. Do not add a question for it. When you repeat the arrangement before starting, say in one sentence that you use it and why. If the user asked for it or against it, follow that.

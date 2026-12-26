@@ -9,6 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import batch
+import gates
 import monitor
 import pool
 import terminal
@@ -302,7 +303,7 @@ def watch(directory, timeout, selected=None, every=False, receipts=False):
     require(0 <= timeout < float("inf"), "the timeout must be a finite number of seconds, zero or more")
     began = time.monotonic()
     root, data = batch.load(directory)
-    selected = selected or [i for i, t in data["tasks"].items() if t["state"] not in pool.SETTLED]
+    selected = selected or [i for i, t in data["tasks"].items() if t["state"] not in gates.SETTLED]
     for ident in selected:
         require(ident in data["tasks"], f"the batch has no task {ident}")
     # A delivery waiting for its cross review can't be settled yet, so it isn't news either.

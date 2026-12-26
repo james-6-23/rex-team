@@ -4,6 +4,7 @@ import time
 
 import batch
 import changes
+import gates
 import live
 import monitor
 import pool
@@ -37,12 +38,10 @@ def parse_checked(items, data, apply):
 
 def advice(data, ready, applied, views, waiting):
     states = {i: t["state"] for i, t in data["tasks"].items()}
-    owed = [i for i, s in states.items() if s == "accepted" and data["tasks"][i].get("review_of")]
     owed = [
         i
-        for i in owed
-        for target in [data["tasks"][i]["review_of"]]
-        if states[target] == "review" and i in pool.outstanding(data, target)
+        for i, task in data["tasks"].items()
+        if task.get("review_of") and batch.outdated(data, i) and states[task["review_of"]] == "review"
     ]
     stuck = [m for m, v in views.items() if v["terminal"] == "waiting" and not pool.current(data, m)]
     if stuck:
@@ -55,15 +54,30 @@ def advice(data, ready, applied, views, waiting):
         return f"These conflict with the project. Use revise to have them redone on the current files {stuck}"
     if merging:
         return f"Accepted, but not in the project yet. Run merge for each {merging}"
-    if all(s in pool.SETTLED for s in states.values()):
-        last = pool.integration(data)
+    number = gates.due(data)
+    if number:
+        last = gates.latest(data, number)
+        if last and last["current"]:
+            return (
+                f"Milestone {number} did not pass. Reopen the affected tasks with revise {last['affected']}"
+            )
+        check = data["milestones"][number - 1]["check"]
+        return (
+            f"Milestone {number} is settled. Run its check in the project ({check}), "
+            f"then record the result with integrate --milestone {number}"
+        )
+    if all(s in gates.SETTLED for s in states.values()):
+        last = gates.latest(data)
+        if last and last["current"] and last["result"] == "failed":
+            return f"Integration failed. Reopen the affected tasks with revise {last['affected']}"
+        old = gates.outdated_audit(data)
+        if old:
+            return f"The work changed since the audit. Use revise to have {old} look again"
         if not last or not last["current"]:
             return (
-                "All tasks are settled. Run an integration check against the goal of the batch, "
-                "then record the result with integrate"
+                "All tasks are settled. Run an integration check against the goal and criteria of the "
+                "batch, then record the result with integrate"
             )
-        if last["result"] == "failed":
-            return f"Integration failed. Reopen the affected tasks with revise {last['affected']}"
         return "Integration passed. Run report and archive"
     if owed:
         return f"A new version was delivered. Use revise to have {owed} review it again"

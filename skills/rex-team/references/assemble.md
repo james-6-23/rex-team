@@ -21,6 +21,8 @@ Put everything into one call, at most three questions with 2 to 4 options each. 
 | Way of working | Both dispatch and round table make sense | Dispatch, round table, round table then dispatch |
 | Terminal placement | New terminals are needed and the user has not said where | The three kinds below |
 
+For a larger project with a brief, see [Dispatch](dispatch.md), print the brief in the chat first and ask for it in the same call, with "Start with this brief" and "Change something first" as options. It takes the place of the question about the way of working, which the brief already settles. The user may see only the dialog, so name the number of milestones and what is left out in the question itself. Without a question tool, ask for the brief to be confirmed together with the arrangement. Offer only teams in which one member can stay out of the changes if an audit is planned.
+
 Offer ready-made teams instead of letting the user tick CLIs one by one, because options are limited and every member needs a specific job.
 
 - The label names the members, such as "Claude + Codex". The description says who does what, such as "Claude reviews the implementation, Codex runs the tests".
