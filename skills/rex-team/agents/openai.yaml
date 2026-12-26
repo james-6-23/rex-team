@@ -1,0 +1,13 @@
+interface:
+  display_name: REX 多 Agent 协作
+  short_description: 在 REX 中分派工单、组织独立圆桌讨论、核对回执并统一验收交付
+  default_prompt: 用 $rex-team 在 REX 中安排 Claude 和 OpenCode 分别审查实现与测试，再汇总结论。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
