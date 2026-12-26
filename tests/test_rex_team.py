@@ -41,6 +41,12 @@ class FakeRex:
 
     target = terminal.Rex.target
 
+    def size(self, block):
+        return 167, 53
+
+    def tab_size(self, block=None):
+        return 167, 53
+
     def json(self, *args):
         self.commands.append(args)
         self.rows["block:new"] = {
@@ -257,10 +263,18 @@ class HostTests(unittest.TestCase):
                         blocked = [{"state": "blocked", "kind": "permission"}]
                         result = terminal.classify(text, blocked, agent, False)
                         self.assertEqual(result, ("blocked", keys[agent]))
-                    elif name == "idle":
-                        for state in ("idle", "done"):
-                            result = terminal.classify(text, [{"state": state}], agent, False)
+                    elif name in ("idle", "narrow", "half", "finished"):
+                        for records in ([{"state": "idle"}], [{"state": "done"}], []):
+                            result = terminal.classify(text, records, agent, False)
                             self.assertEqual(result[0], "ready")
+                    elif name.startswith("busy"):
+                        # No status report here, so the empty box alone would look ready.
+                        self.assertEqual(terminal.composer(text, agent), "")
+                        self.assertEqual(terminal.classify(text, [], agent, True), ("starting", "成员忙碌"))
+                    elif name.startswith("leftover"):
+                        self.assertEqual(
+                            terminal.classify(text, [], agent, True), ("starting", terminal.LEFTOVER)
+                        )
                     else:
                         self.assertEqual(
                             terminal.classify(text, [{"state": "idle"}], agent, True)[0], "starting"
@@ -285,6 +299,72 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(text.count(old), 1)
                 result = terminal.classify(text.replace(old, new), [{"state": "idle"}], agent, True)
                 self.assertEqual(result, ("starting", "未识别空输入框"))
+
+    def test_draft_that_resembles_a_hint_or_answer_is_kept(self):
+        for draft in (
+            "Ask Codex",
+            "Ask Codex to do anything else",
+            "Auto mode: explain",
+            "7501",
+            "rex 1.0.1",
+        ):
+            with self.subTest(draft=draft):
+                text = SCREENS["codex"]["idle"].replace("Ask Codex to do anything", draft)
+                self.assertEqual(terminal.classify(text, [], "codex", True), ("starting", "未识别空输入框"))
+
+    @patch("terminal.time.sleep")
+    def test_leftover_answer_is_cleared_only_while_starting(self, _):
+        self.plan["tasks"][0]["agent"] = "grok"
+        self.rex.fg["name"] = "grok"
+        self.create()
+        self.rex.screen_text = SCREENS["grok"]["leftover"]
+        with self.assertRaisesRegex(ValueError, terminal.LEFTOVER):
+            self.send()
+        for _ in range(5):
+            self.assertEqual(self.probe(), "starting")
+        keys = [c for c in self.rex.commands if c[0] == "send-key"]
+        self.assertEqual(
+            [c[:6] for c in keys], [("send-key", "-s", self.rex.session, "-b", "block:new", "backspace")] * 3
+        )
+        self.assertEqual({k for c in keys for k in c[5:]}, {"backspace"})
+        self.rex.screen_text = SCREENS["grok"]["narrow"]
+        self.assertEqual(self.probe(), "ready")
+        self.send()
+        # Work has begun, so the box now belongs to the member or the user.
+        self.task["cleared"] = 0
+        self.rex.screen_text = SCREENS["grok"]["leftover"]
+        self.probe()
+        self.assertEqual(sum(c[-1] == "backspace" for c in self.rex.commands), 3)
+
+    @patch("terminal.time.sleep")
+    def test_first_empty_grok_box_is_cleared_once(self, _):
+        """Its welcome page can hide text that would end up in front of the ticket."""
+        self.plan["tasks"][0]["agent"] = "grok"
+        self.rex.fg["name"] = "grok"
+        self.create()
+        self.rex.screen_text = SCREENS["grok"]["half"]
+        self.assertEqual([self.probe() for _ in range(3)], ["starting", "ready", "ready"])
+        self.assertEqual(sum(c[-1] == "backspace" for c in self.rex.commands), 1)
+
+    def test_other_boxes_are_never_cleared(self):
+        self.create()
+        self.assertEqual([self.probe() for _ in range(2)], ["ready", "ready"])
+        self.assertFalse([c for c in self.rex.commands if c[0] == "send-key"])
+
+    def test_reply_blocks_a_retry_of_the_same_ticket(self):
+        """The first attempt stopped before Enter, yet the member answered in the meantime."""
+        self.create()
+        self.rex.submit = False
+        folder, key = batch.paths(self.root, self.ident, self.task)
+        self.rex.screen_text = "❯ " + terminal.ticket_message(folder / "task.md", key)
+        self.task["state"] = "sending"
+        self.reply()
+        before = list(self.rex.commands)
+        with self.assertRaisesRegex(ValueError, "禁止重发"):
+            self.send()
+        self.assertEqual(self.rex.commands, before)
+        self.collect()
+        self.assertEqual(self.task["state"], "review")
 
     def test_foreground_exec_during_capture_is_not_ready(self):
         self.create()
@@ -484,3 +564,7 @@ class HostTests(unittest.TestCase):
             self.assertNotIn("anchor", rex.doctor(None))
             with self.assertRaises(ValueError):
                 rex.doctor("block:host")
+
+
+if __name__ == "__main__":
+    unittest.main()

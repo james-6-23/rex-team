@@ -67,7 +67,9 @@ def fingerprint(project):
         files = {}
         for folder, names, found in os.walk(project):
             names[:] = [n for n in names if n not in NOISE]
-            for name in found:
+            # A link to a folder is listed as a folder, but nothing behind it is visited.
+            links = [n for n in names if os.path.islink(os.path.join(folder, n))]
+            for name in found + links:
                 path = os.path.join(folder, name)
                 if not noisy(path, project):
                     files[path] = [digest(path), ""]
@@ -90,15 +92,9 @@ def fingerprint(project):
 def compare(before, after, project):
     """Map each path that differs to added, modified or deleted."""
     require(before["kind"] == after["kind"], "投递后项目的 git 状态发生变化")
-    paths = {*before["files"], *after["files"]}
-    if before["head"] != after["head"] and before["head"]:
-        # The member committed. Tracked files may now look clean, so ask git for those too.
-        moved = git(
-            project, "diff", "--name-only", "-z", "--no-renames", before["head"], after["head"], "--", "."
-        )
-        require(moved is not None, "无法比较提交")
-        top = git(project, "rev-parse", "--show-toplevel").rstrip("\n")
-        paths |= {os.path.join(top, p) for p in moved.split("\0") if p}
+    # A commit makes files look clean again, so ask git for those too.
+    moved = committed(before["head"], after["head"], project)
+    paths = {*before["files"], *after["files"], *moved}
     found = {}
     for path in sorted(p for p in paths if not noisy(p, project)):
         new = after["files"][path][0] if path in after["files"] else digest(path)
@@ -109,10 +105,29 @@ def compare(before, after, project):
             found[path] = "added" if old is None else "deleted" if new is None else "modified"
         else:
             # Clean before, so it existed exactly when git tracked it.
-            code = after["files"].get(path, ["", ""])[1]
+            code = moved.get(path) or after["files"].get(path, ["", ""])[1]
             created = before["kind"] == "walk" or "?" in code or "A" in code
+            if created and new is None:
+                continue
             found[path] = "added" if created else "deleted" if new is None else "modified"
     return found
+
+
+def committed(old, new, project):
+    """Paths that differ between two commits, with git's status letter. Either may not exist yet."""
+    if old == new:
+        return {}
+    if old and new:
+        listing = git(project, "diff", "--name-status", "-z", "--no-renames", old, new, "--", ".")
+        require(listing is not None, "无法比较提交")
+        parts = listing.split("\0")
+        pairs = zip(parts[1::2], parts[::2])
+    else:
+        listing = git(project, "ls-tree", "-r", "-z", "--name-only", "--full-name", new or old)
+        require(listing is not None, "无法读取提交")
+        pairs = ((name, "A" if new else "D") for name in listing.split("\0") if name)
+    top = git(project, "rev-parse", "--show-toplevel").rstrip("\n")
+    return {os.path.join(top, name): letter for name, letter in pairs}
 
 
 def record_path(root, ident, item, kind):

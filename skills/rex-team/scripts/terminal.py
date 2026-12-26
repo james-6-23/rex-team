@@ -11,6 +11,7 @@ import unicodedata
 from functools import cached_property
 from pathlib import Path
 
+import layout
 from batch import (
     AGENTS,
     holder,
@@ -101,6 +102,29 @@ class Rex:
         lines = text.rstrip().splitlines()
         return "\n".join(lines if alternate else lines[-60:]), alternate
 
+    def size(self, block):
+        found = self.call(block, "size")
+        return found["columns"], found["rows"]
+
+    def tab_size(self, block=None):
+        """The size of a whole tab, worked out from one pane and its share of the tab."""
+
+        def leaves(node):
+            if "block_id" in node:
+                return [node]
+            return leaves(node["split"]["before"]) + leaves(node["split"]["after"])
+
+        session = self.json("session", "inspect", self.session, "--json")
+        found = []
+        for window in session["windows"]:
+            for layer in window["layers"]:
+                if layer["kind"] == "tiled":
+                    active = window["window_id"] == session.get("active_window_id")
+                    found += [(n["block_id"] == block, active, n) for n in leaves(layer["layout"])]
+        node = max(found, key=lambda f: f[:2])[2]
+        width, height = self.size(node["block_id"])
+        return round(width / node["rect"][2]), round(height / node["rect"][3])
+
     def doctor(self, host):
         result = {
             "version": self.run("version").splitlines()[0],
@@ -112,6 +136,11 @@ class Rex:
             result.update(session=self.session, label=self.inspect(), blocks=list(self.blocks()))
             if host:
                 result["anchor"] = self.target(host)["block_id"]
+            # How many members can share a tab before their panes get too small.
+            result["room"] = {
+                kind: layout.room(layout.area(self, {"layout": kind, "host": host}), kind == "here")
+                for kind in (("here", "shared") if host else ("shared",))
+            }
         else:
             require(not host, "-b 必须与 -s 一起使用")
             result["sessions"] = self.json("ls", "--json")["sessions"]
@@ -172,10 +201,12 @@ def launch(rex, root, data, ident, cli_args, interactive):
         elif data["layout"] == "shared":
             anchor, first = shared_anchor(data, task, existing)
             require(anchor or first, "请先创建新 tab 的首位成员")
-        args = ["split" if anchor else "run", "-s", rex.session]
         if anchor:
             rex.target(anchor)
-            args.extend(["-b", anchor, "--split=right"])
+        args = ["split" if anchor else "run", "-s", rex.session]
+        if data["layout"] != "tabs":
+            mates = [t for t in holders(data).values() if not t["reuse"]]
+            args += layout.split(rex, data, task, mates, existing, anchor)
         if interactive:
             args.append("--interactive")
         args += ["--focus=false", "--cwd", task["project"], "--label", label, "--json", "--", task["agent"]]
@@ -240,7 +271,7 @@ def adopt(rex, root, data, ident, missing):
         require(not found, f"终端仍存在，不能重新启动 {found}")
         if task.get("block"):
             task.setdefault("abandoned", []).append(task["block"])
-        for field in ("block", "created", "window", "pid", "label", "ticket", "attached"):
+        for field in ("block", "created", "window", "pid", "label", "ticket", "attached", "slot", "cleared"):
             task.pop(field, None)
         task.update(state="planned", trust_actions=[])
         save(root, data)
@@ -336,7 +367,15 @@ FOOTER = re.compile(
 PLACEHOLDER = re.compile(
     r'^(?:Ask Codex to do anything|Ask anything….*|Try ".*"|.*\(shift\+tab to cycle\))$', re.DOTALL
 )
+# Narrow panes cut the hint short, so its beginning has to do.
+HINTS = "Ask Codex to do anything", "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
 RULE = re.compile(r"^\s*[─━]{10}")
+# One spinner glyph before a word, as Grok and Antigravity draw above the input box while working.
+SPINNER = re.compile(r"^[\u2801-\u28ff]\s+\w")
+# Rex answers to a program asking for its status protocol and version. When they arrive while a CLI
+# is still starting, it may take them for typing.
+ECHO = re.compile(r"\]?7501;\?:states=[a-z,]+(?::kinds=[a-z,]+)?(?:P?>\|rex[\w.]+)?|P?>\|rex\d[\w.]*")
+LEFTOVER = "输入框残留终端应答"
 
 
 def trust_dialog(text):
@@ -409,7 +448,7 @@ def composer(text, agent):
                 box.pop()
             found = box[:-1] if box else None
     elif agent == "grok":
-        bottom = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"\s*╰─{10}", lines[i])), None)
+        bottom = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"\s*╰─.*[─╯]$", lines[i])), None)
         if bottom is not None:
             top = bottom
             while top and lines[top - 1].strip().startswith("│"):
@@ -419,6 +458,9 @@ def composer(text, agent):
                 # Suggested replies look like typed text but vanish on the first key.
                 hint = any("accept suggestion" in s for s in lines[bottom:])
                 found = [""] if hint else box
+        elif any(re.fullmatch(r"\s*│─❯\s*─+│", s) for s in lines):
+            # On a short pane the welcome page squeezes the empty box into one line.
+            found = [""]
     if found is None:
         # Other CLIs and unboxed layouts. Allow only known footers below the prompt.
         while lines and (not lines[-1].strip() or FOOTER.fullmatch(lines[-1].strip())):
@@ -429,7 +471,19 @@ def composer(text, agent):
         found = lines[start:]
     content = "\n".join(s.strip() for s in found).strip()
     content = CURSOR.sub("", content, count=1).strip()
-    return "" if PLACEHOLDER.fullmatch(content) else content
+    return "" if PLACEHOLDER.fullmatch(content) or cut_hint(content) else content
+
+
+def cut_hint(content):
+    start = re.sub(r"\s*(?:\.{3}|…)$", "", content)
+    return len(start) >= 12 and any(h.startswith(start) for h in HINTS)
+
+
+def busy(text):
+    """Whether a spinner turns just above the input box. For CLIs that report no status."""
+    lines = [s.strip().strip("│").strip() for s in text.splitlines()]
+    box = next((i for i in range(len(lines) - 1, -1, -1) if CURSOR.match(lines[i] + " ")), 0)
+    return any(SPINNER.match(s) for s in [s for s in lines[:box] if s][-5:])
 
 
 def squash(text):
@@ -453,7 +507,11 @@ def classify(text, records, agent, active):
         return "blocked", action
     if "blocked" in states_seen or "permission" in kinds:
         return "blocked", "等待用户处理"
+    if not states_seen and busy(text):
+        return "starting", "成员忙碌"
     content = composer(text, agent)
+    if content and ECHO.fullmatch(squash(content)):
+        return "starting", LEFTOVER
     if content == "" and states_seen:
         return "ready", "空输入框"
     tail = "\n".join([s.strip() for s in text.splitlines() if s.strip()][-8:])
@@ -490,16 +548,39 @@ def observe(rex, task):
     }
 
 
-def accept_trust(rex, root, data, task, result, trust):
-    """Press one key per distinct dialog screen. The caller polls again for the outcome."""
-    action, dialog = trust_dialog(result["screen"])
+def starting_up(data, task):
+    """Whether this pane is ours and has not been given any work yet."""
     # A pool member starts up once, before its first ticket.
     fresh = task["state"] == "open" and not any(
         t.get("block") == task["block"] for i in data["tasks"].values() for t in [i, *i["history"]]
     )
     single = task["state"] == "prepared" and task["round"] == 1 and not task.get("member")
-    startup = task["created"] and (fresh or single)
-    if not (trust and startup and task["agent"] in AGENTS):
+    return task["created"] and (fresh or single)
+
+
+def clear_leftover(rex, root, data, task, result):
+    """Empty a box that holds nothing but the terminal's own answer. Never touches a draft.
+
+    Grok's welcome page hides that text and shows an empty box until the next key, so its first
+    empty box is cleared once as well. Backspace does nothing there when the box really is empty.
+    Other keys are not safe, ctrl+u for one resumes another tool's session on that page.
+    """
+    done = task.get("cleared", 0)
+    hidden = result["state"] == "ready" and task["agent"] == "grok" and not done
+    if not (hidden or result["reason"] == LEFTOVER) or done >= 3 or not starting_up(data, task):
+        return result
+    if observe(rex, task)["reason"] != result["reason"]:
+        return dict(result, state="starting", reason="画面已变化，请重新检查")
+    task["cleared"] = done + 1
+    save(root, data)
+    rex.run("send-key", "-s", rex.session, "-b", task["block"], *["backspace"] * 120)
+    return dict(result, state="starting", reason="已清理输入框，等待刷新")
+
+
+def accept_trust(rex, root, data, task, result, trust):
+    """Press one key per distinct dialog screen. The caller polls again for the outcome."""
+    action, dialog = trust_dialog(result["screen"])
+    if not (trust and starting_up(data, task) and task["agent"] in AGENTS):
         return dict(result, reason="目录信任弹窗需用户处理")
     seen = hashlib.sha256(dialog.encode()).hexdigest()
     done = task["trust_actions"]
@@ -527,6 +608,8 @@ def probe(rex, root, data, ident, trust, show):
         result = observe(rex, task)
         if result["state"] == "blocked" and result["reason"] in ("enter", "up", "down", "y"):
             result = accept_trust(rex, root, data, task, result, trust)
+        else:
+            result = clear_leftover(rex, root, data, task, result)
     except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         return {"state": "failed", "reason": str(exc)}
     if previous_pid != task.get("pid"):

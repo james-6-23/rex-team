@@ -690,6 +690,65 @@ class Changes(PoolCase):
     def test_git_project_including_a_commit_by_the_member(self):
         self.check(self.repo())
 
+    def moves(self, project, run, act):
+        before = changes.fingerprint(str(project))
+        act()
+        if run:
+            subprocess.run([*run, "add", "-A"], check=True, capture_output=True)
+            subprocess.run([*run, "commit", "-qm", "y"], check=True, capture_output=True)
+        found = changes.compare(before, changes.fingerprint(str(project)), str(project))
+        return {os.path.relpath(p, project): k for p, k in found.items()}
+
+    def test_committed_files_keep_their_kind(self):
+        run = self.repo()
+
+        def act():
+            (self.project / "src/gone.py").rename(self.project / "src/新 名.py")
+            self.write("src/new file.py", "新")
+            self.write("src/kept.py", "改")
+
+        self.assertEqual(
+            self.moves(self.project, run, act),
+            {
+                "src/gone.py": "deleted",
+                "src/新 名.py": "added",
+                "src/new file.py": "added",
+                "src/kept.py": "modified",
+            },
+        )
+
+    def test_first_commit_of_a_repository_is_seen(self):
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        run = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.project)]
+        self.write("sub/draft.txt", "投递前就有")
+        self.write("other/a.txt", "子目录之外")
+        # Also from a project below the top of the repository.
+        found = self.moves(self.project / "sub", run, lambda: self.write("sub/first.txt", "新"))
+        self.assertEqual(found, {"first.txt": "added"})
+
+    def test_added_then_deleted_is_not_a_change(self):
+        run = self.repo()
+        before = changes.fingerprint(str(self.project))
+        self.write("src/brief.py", "临时")
+        subprocess.run([*run, "add", "src/brief.py"], check=True)
+        (self.project / "src/brief.py").unlink()
+        after = changes.fingerprint(str(self.project))
+        self.assertEqual(changes.compare(before, after, str(self.project)), {})
+
+    def test_links_to_folders_count_in_a_plain_folder(self):
+        folder = self.outside().parent
+        (folder / "real").mkdir()
+        (folder / "real/x").write_text("x")
+        link = folder / "目录 链接"
+        self.assertEqual(self.moves(folder, None, lambda: link.symlink_to("real")), {link.name: "added"})
+
+        def retarget():
+            link.unlink()
+            link.symlink_to("elsewhere")
+
+        self.assertEqual(self.moves(folder, None, retarget), {link.name: "modified"})
+        self.assertEqual(self.moves(folder, None, link.unlink), {link.name: "deleted"})
+
     def test_plain_folder(self):
         for name in ("src/kept.py", "src/gone.py", "docs/a.md", "src/dirty.py"):
             self.write(name, "旧")

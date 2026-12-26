@@ -16,20 +16,30 @@
 ## 快速安装
 
 ```bash
-npx skills add james-6-23/rex-team -g
+npx skills add james-6-23/rex-team -g -y
 ```
 
-按提示选择要安装到哪些 Agent 即可。`-g` 表示装到用户目录，对所有项目生效。
+在任意目录运行即可，不用先克隆仓库。它会检测本机已安装的 Agent 并全部装上，装完重启已打开的 Agent 会话。
+
+- `-g`：装到用户目录，对所有项目生效
+- `-y`：跳过勾选和确认
 
 > [!NOTE]
 > 安装工具需要 Node.js。主持人需要 [REX](https://www.superlogical.com/rex/docs/automate/agent-skill)、Python 3.9+（macOS 或 Linux，仅用标准库）和至少一种下表中的 CLI。成员只需能读工单、写回执。
 
 <details>
-<summary>不想逐项选择？一条命令装到全部支持的 Agent</summary>
+<summary>想自己指定装到哪些 Agent？</summary>
+
+用 `-a` 写明，例如只装 Claude Code 和 Codex：
 
 ```bash
-npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi grok antigravity antigravity-cli
+npx skills add james-6-23/rex-team -g -y -a claude-code codex
 ```
+
+也可以去掉 `-y`，在界面里用空格勾选：
+
+- **不用勾**：Codex、OpenCode、Pi、Grok、Antigravity CLI（`agy`）归在顶部的 Universal 里，会自动安装
+- **要确认已勾上**：Claude Code，以及 Antigravity 桌面版（和 `agy` 是两个选项）。安装工具会沿用你上次的选择，可能漏掉它们
 
 </details>
 
@@ -107,15 +117,17 @@ npx skills add james-6-23/rex-team -g -y -a claude-code codex opencode pi grok a
 用 rex-team 让 Claude 定接口并写后端，Codex 写前端，互相审查，最后联调
 ```
 
-主持人会先检查有没有循环依赖和写入冲突，再按顺序派单。成员做完一项就接下一项，写同一处文件的任务自动排队。没经过对方审查的改动不能验收，返工后要重新审查。每一轮改了哪些文件、有没有超出约定范围，都会记录下来。有人中途退出时，确认它真的停了，再从你同意的成员里选人接手。最后主持人还要跑一次整体检查，通过才算完成。想知道某项任务为什么还没开始，直接问就行。
+主持人会先检查有没有循环依赖和写入冲突，再按顺序派单。成员做完一项就接下一项，写同一处文件的任务自动排队。安排了审查的改动，审查通过前不能验收，返工后要重新审查，除非你同意放弃这项审查。每一轮改了哪些文件、有没有超出约定范围，都会记录下来（被 `.gitignore` 忽略的文件除外）。有人中途退出时，确认它真的停了，再从你同意的成员里选人接手。最后主持人还要跑一次整体检查，通过才算完成。想知道某项任务为什么还没开始，直接问就行。
 
 ### 成员终端放在哪里
 
 需要新开终端而你没说位置时，可以选下面三种。只说“新 tab”或“分屏”也行，分别按第一种和第三种处理。
 
-- **每个成员一个新 tab**：互不挤占，适合三人及以上
-- **一个新 tab 内分屏**：当前 tab 不变，又能同时看到所有成员
-- **当前 tab 分屏**：与主持人并排，适合一两个成员。主持人认不出自己在哪个终端时，不会提供这一项
+- **每个成员一个新 tab**：互不挤占，适合人多或窗口较小时
+- **一个新 tab 内分屏**：当前 tab 不变，又能同时看到所有成员，适合三人及以上
+- **当前 tab 分屏**：主持人占左边一列，适合一两个成员。主持人认不出自己在哪个终端时，不会提供这一项
+
+分屏会按人数和窗口大小自动排成均匀的网格。例如窗口为 167×53 时，六名成员在新 tab 里排成三列两行，在当前 tab 则是主持人一列、成员两列三行。放不下时，主持人会先提醒你换一种方式。
 
 ## 工作流程
 
@@ -127,7 +139,7 @@ flowchart LR
     H -->|工单 task.md| B[成员 B]
     A -->|回执 reply.md| R{主持人复核}
     B -->|回执 reply.md| R
-    R -->|不通过，最多追加两轮| H
+    R -->|不通过，派活最多追加两轮，圆桌一轮| H
     R -->|通过| D([汇总交付])
 ```
 
@@ -169,6 +181,7 @@ skills/rex-team/
 ├── scripts/
 │   ├── rex_team.py       主持人命令入口
 │   ├── terminal.py       REX 定位、启动、投递、关闭
+│   ├── layout.py         分屏网格与窗格大小
 │   ├── batch.py          批次索引、工单和轮次
 │   ├── monitor.py        回执、接单和进展的校验
 │   ├── live.py           实时状态与事件等待
@@ -191,9 +204,9 @@ python3 -m unittest discover -s tests -v
 REX_TEAM_TEST_LIVE=1 python3 -m unittest discover -s tests -v
 ```
 
-第一条运行模拟测试。第二条还会在临时目录启动独立的 REX 服务，用本地测试程序验证建窗、分屏、投递、收件、成员池派单、替补交接、中断恢复、事件断线和关闭。不会连接日常使用的会话，也不调用模型。
+第一条运行模拟测试。第二条还会在临时目录启动独立的 REX 服务，用本地测试程序验证建窗、分屏网格、投递、收件、成员池派单、替补交接、中断恢复、事件断线和关闭。不会连接日常使用的会话，也不调用模型。
 
-已在 macOS 的 Rex 1.0.1 上用六种 CLI 实测派活，用 Claude、OpenCode 和 Grok 实测圆桌，两次都包含一次启动中断后的恢复。成员池用 Claude 和 Codex 实测了六项任务，包含一次拒收、修复和复验。中途关闭 Codex 和 OpenCode 的终端，再由 Claude 接手，也已实测。跨主机恢复、Linux，以及更新版 Rex 才有的一次性提交，目前只经过模拟测试或尚未验证。
+已在 macOS 的 Rex 1.0.1 上用六种 CLI 实测派活，用 Claude、OpenCode 和 Grok 实测圆桌，两次都包含一次启动中断后的恢复。成员池用 Claude 和 Codex 实测了六项任务，包含一次拒收、修复和复验。中途关闭 Codex 和 OpenCode 的终端，再由 Claude 接手，也已实测。六种 CLI 在当前 tab 同屏启动和排布也已实测。跨主机恢复、Linux，以及更新版 Rex 才有的一次性提交，目前只经过模拟测试或尚未验证。
 
 ## 许可证
 

@@ -247,6 +247,54 @@ class IsolatedRex(unittest.TestCase):
             data["tasks"][key].pop(name, None)
         path.write_text(json.dumps(data))
 
+    def test_six_members_share_a_tab_evenly(self):
+        """The server's own idea of each pane, as a share of the tab."""
+        for layout, count in (("here", 6), ("shared", 6), ("shared", 5)):
+            with self.subTest(layout=layout, count=count):
+                before = self.panes()
+                plan = {
+                    "mode": "dispatch",
+                    "layout": layout,
+                    "goal": "布局",
+                    "inputs": "仅模拟",
+                    "deadline": "测试结束",
+                    "source": "fixture",
+                    "tasks": [{"agent": "teamfixture", "goal": "x", "scope": "只读", "acceptance": "x"}]
+                    * count,
+                }
+                flags = ("-S", self.addr, "-s", self.session, "-b", self.host)
+                self.assertGreaterEqual(self.cli("doctor", *flags)["room"]["shared"], 0)
+                made = self.cli("create", *flags, plan=plan)
+                columns = made["grid"]["columns"]
+                blocks = [self.cli("launch", made["batch"], f"T-0{i + 1}")["block"] for i in range(count)]
+                rects = {}
+
+                def walk(node):
+                    if "block_id" in node:
+                        rects[node["block_id"]] = node["rect"]
+                    else:
+                        walk(node["split"]["before"])
+                        walk(node["split"]["after"])
+
+                for window in self.rex("session", "inspect", self.session, "--json")["windows"]:
+                    for layer in window["layers"]:
+                        walk(layer["layout"])
+                width = 1 / (columns + (layout == "here"))
+                for i, block in enumerate(blocks):
+                    x, y, w, h = rects[block]
+                    rows = len(range(i % columns, count, columns))
+                    self.assertAlmostEqual(w, width, delta=0.02)
+                    self.assertAlmostEqual(h, 1 / rows, delta=0.02)
+                    self.assertAlmostEqual(x, (i % columns + (layout == "here")) * width, delta=0.02)
+                    self.assertAlmostEqual(y, i // columns / rows, delta=0.02)
+                self.rex_quiet("block", "close", "-s", self.session, *blocks)
+                self.assertEqual(self.panes(), before)
+
+    def rex_quiet(self, *args):
+        subprocess.run(
+            ["rex", "-S", self.addr, "--autostart=false", *args], env=self.env, timeout=10, check=True
+        )
+
     def test_resume_after_interrupted_launch(self):
         """Both modes. The pane exists but the host died before recording it."""
         for mode, first, second in (("dispatch", "T-01", "T-02"), ("discussion", "D-01/M01", "D-01/M02")):

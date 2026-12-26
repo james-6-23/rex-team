@@ -226,8 +226,11 @@ class Recovery(Phase3):
             self.run_cli("adopt", task="T-01", missing=True, host=None)
         del self.rex.rows["block:m1"]
         self.assertEqual(self.plan_for()["action"], "reset")
+        self.edit(cleared=1)
         self.run_cli("adopt", task="T-01", missing=True, host=None)
         task = self.task()
+        # The next pane is a fresh start.
+        self.assertFalse({"cleared", "slot"} & set(task))
         self.assertEqual(
             (task["state"], task["abandoned"], task["trust_actions"]), ("planned", ["block:m1"], [])
         )
@@ -254,6 +257,18 @@ class Recovery(Phase3):
         with self.assertRaises(ValueError):
             self.run_cli("dispatch", task="T-01", checked=None)
         self.assertFalse(self.rex.commands)
+
+    def test_busy_member_without_status_reports_is_not_called_idle(self):
+        self.plan["tasks"][0]["agent"] = "grok"
+        self.rex.fg["name"] = "grok"
+        self.make(dispatch=True)
+        self.member().update(screen=base.SCREENS["grok"]["busy"], records=[])
+        result = live.status(self.root)
+        self.assertEqual(result["tasks"]["T-01"]["terminal"], "working")
+        self.assertNotIn("idle", [a["code"] for a in result["tasks"]["T-01"]["alerts"]])
+        self.member()["screen"] = base.SCREENS["grok"]["finished"]
+        result = live.status(self.root)
+        self.assertIn("idle", [a["code"] for a in result["tasks"]["T-01"]["alerts"]])
 
     def test_late_receipt_stays_in_its_round(self):
         self.make(dispatch=True)

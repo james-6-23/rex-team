@@ -59,7 +59,7 @@ def observe(rex, root, ident, task):
         name = "waiting"
     elif result["state"] == "failed":
         name = "error"
-    elif "working" in reported:
+    elif "working" in reported or result["reason"] == "成员忙碌":
         name = "working"
     else:
         name = "unknown"

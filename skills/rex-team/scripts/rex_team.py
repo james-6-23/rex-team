@@ -12,6 +12,7 @@ from pathlib import Path
 
 import batch
 import changes
+import layout
 import live
 import monitor
 import pool
@@ -191,6 +192,7 @@ def execute(args):
         if "members" in data:
             result.update(members=list(data["members"]), max_parallel=data["max_parallel"])
             result["serial"] = pool.serial_pairs(data)
+        result["grid"] = layout.preview(rex, data, sum(not t["reuse"] for t in batch.holders(data).values()))
         return result
     if command == "schedule":
         return schedule.schedule(args.batch, args.apply, args.timeout)
