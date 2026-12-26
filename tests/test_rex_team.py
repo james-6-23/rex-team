@@ -1,3 +1,5 @@
+import itertools
+import json
 import os
 import subprocess
 import sys
@@ -10,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-team/sc
 import batch
 import monitor
 import terminal
+
+SCREENS = json.loads((Path(__file__).parent / "fixtures/screens.json").read_text(encoding="utf-8"))
 
 
 class FakeRex:
@@ -30,7 +34,7 @@ class FakeRex:
         self.records = []
         self.active = True
         self.exited = None
-        self.paste = True
+        self.paste = self.enter = True
 
     def blocks(self):
         return self.rows.copy()
@@ -63,6 +67,8 @@ class FakeRex:
             del self.rows[args[-1]]
         if args[0] == "send" and self.paste:
             self.screen_text += " " + args[-1]
+        if args[0] == "send-key" and args[-1] == "enter" and self.enter:
+            self.screen_text = "❯"
 
 
 class HostTests(unittest.TestCase):
@@ -94,7 +100,7 @@ class HostTests(unittest.TestCase):
         if launch:
             terminal.launch(*self.args, [], False)
 
-    def probe(self, trust=False):
+    def probe(self, trust=True):
         return terminal.probe(*self.args, trust, False)["state"]
 
     def send(self):
@@ -183,50 +189,102 @@ class HostTests(unittest.TestCase):
         self.rex.exited = {"status": 1}
         self.assertEqual(self.probe(), "failed")
 
-    def test_old_history_and_other_prompts_do_not_send_keys(self):
+    def test_other_prompts_do_not_send_keys(self):
         self.create()
         self.dialog()
         old = self.rex.screen_text
-        self.rex.active = False
-        self.assertEqual(self.probe(True), "blocked")
+        # Without a live report, a dialog on the primary screen may be history.
+        self.rex.active, self.rex.records = False, []
+        self.assertEqual(self.probe(), "blocked")
         self.rex.active = True
-        for screen in (
-            old + "\nAllow this command?\n❯ No",
-            old.replace(str(self.project), "/other"),
-            "❯ Trust settings overview\naccept suggestion",
-            old + "\n❯",
-            "Trusted directories",
-        ):
-            self.rex.screen_text = screen
-            self.probe(True)
+        for records in ([], [{"state": "blocked", "kind": "permission"}]):
+            self.rex.records = records
+            for screen in (
+                old + "\nAllow this command?\n❯ No",
+                old + "\n\nAllow this command?\n❯ No",
+                "❯ Trust settings overview\naccept suggestion",
+                old + "\n❯",
+                "Trusted directories",
+                "Allow this command to run?\n❯ 1. Yes, trust it\n2. No",
+            ):
+                self.rex.screen_text = screen
+                self.probe()
         self.dialog()
         self.assertEqual(self.probe(False), "blocked")
-        for kind in ("permission", "auth", "question"):
+        for kind in ("auth", "question"):
             self.rex.records = [{"state": "blocked", "kind": kind}]
-            self.probe(True)
+            self.assertEqual(self.probe(), "blocked")
         self.assertEqual(len(self.rex.commands), 1)
 
-    def test_trust_only_once_after_moving_and_rechecking(self):
+    @patch("terminal.time.sleep")
+    def test_trust_presses_once_per_screen(self, _):
         self.create()
+        self.rex.enter = False
         self.dialog(False)
-        self.assertEqual(self.probe(True), "blocked")
+        for _ in range(3):
+            self.assertEqual(self.probe(), "starting")
         self.dialog()
         for _ in range(3):
-            self.probe(True)
+            self.assertEqual(self.probe(), "starting")
         self.assertEqual([c[-1] for c in self.rex.commands[1:]], ["up", "enter"])
+        # A second, different trust dialog is accepted too.
+        self.rex.screen_text = "Trust this workspace?\n❯ Trust and continue\nQuit"
+        self.probe()
+        self.assertEqual(len(self.rex.commands), 4)
         self.rex.records = [{"state": "idle"}]
         self.rex.screen_text += "\n❯"
-        self.assertEqual(self.probe(True), "ready")
+        self.assertEqual(self.probe(), "ready")
 
     def test_trust_requires_stable_screen_and_matching_status(self):
         self.create()
         self.dialog()
         self.rex.records = [{"state": "idle"}]
-        self.assertEqual(self.probe(True), "blocked")
+        self.assertEqual(self.probe(), "blocked")
         self.dialog()
         with patch.object(self.rex, "screen", side_effect=[(self.rex.screen_text, True), ("Login", True)]):
-            self.assertEqual(self.probe(True), "blocked")
+            self.assertEqual(self.probe(), "starting")
         self.assertEqual(len(self.rex.commands), 1)
+
+    def test_captured_screens(self):
+        message = "[rex-task] B-s7drj50x/T-0{}/r1 请读取并执行工单，按约定写回执 " + (
+            "/home/user/.local/state/rex-team/B-s7drj50x/T-0{}/r1/task.md"
+        )
+        keys = {"claude": "down", "codex": "enter", "agy": "enter", "grok": "y"}
+        for i, (agent, screens) in enumerate(SCREENS.items(), 1):
+            for name, text in screens.items():
+                with self.subTest(agent=agent, screen=name):
+                    if name == "trust":
+                        blocked = [{"state": "blocked", "kind": "permission"}]
+                        result = terminal.classify(text, blocked, agent, False)
+                        self.assertEqual(result, ("blocked", keys[agent]))
+                    elif name == "idle":
+                        for state in ("idle", "done"):
+                            result = terminal.classify(text, [{"state": state}], agent, False)
+                            self.assertEqual(result[0], "ready")
+                    else:
+                        self.assertEqual(
+                            terminal.classify(text, [{"state": "idle"}], agent, True)[0], "starting"
+                        )
+                        box = terminal.composer(text, agent)
+                        self.assertEqual(terminal.squash(box), terminal.squash(message.format(i, i)))
+        moved = SCREENS["claude"]["trust"].replace("❯ No", "  No").replace("  Yes", "❯ Yes")
+        self.assertEqual(terminal.trust_dialog(moved)[0], "enter")
+
+    def test_unsent_text_is_never_ready(self):
+        edits = {
+            "claude": ("\n❯\n", "\n❯ 用户草稿\n"),
+            "codex": ("Ask Codex to do anything", "用户草稿"),
+            "opencode": ("Ask anything…", "用户草稿"),
+            "agy": ("> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "> 用户草稿"),
+            "pi": ("\n >\n", "\n > 用户草稿\n"),
+            "grok": ("│ ❯     ", "│ ❯ 草稿"),
+        }
+        for agent, (old, new) in edits.items():
+            with self.subTest(agent=agent):
+                text = SCREENS[agent]["idle"]
+                self.assertEqual(text.count(old), 1)
+                result = terminal.classify(text.replace(old, new), [{"state": "idle"}], agent, True)
+                self.assertEqual(result, ("starting", "未识别空输入框"))
 
     def test_foreground_exec_during_capture_is_not_ready(self):
         self.create()
@@ -308,7 +366,8 @@ class HostTests(unittest.TestCase):
         self.assertEqual(len(self.rex.commands), 2)
 
     @patch("terminal.time.sleep")
-    def test_legacy_paste_unconfirmed(self, _):
+    @patch("terminal.time.monotonic", side_effect=itertools.count())
+    def test_legacy_paste_unconfirmed(self, *_):
         self.create()
         self.rex.submit = self.rex.paste = False
         with self.assertRaises(ValueError):
@@ -317,6 +376,20 @@ class HostTests(unittest.TestCase):
         self.assertEqual(len(self.rex.commands), 2)
         with self.assertRaises(ValueError):
             self.send()
+        self.assertEqual(len(self.rex.commands), 2)
+
+    @patch("terminal.time.sleep")
+    @patch("terminal.time.monotonic", side_effect=itertools.count())
+    def test_swallowed_enter_resumes_without_retyping(self, *_):
+        self.create()
+        self.rex.submit = self.rex.enter = False
+        with self.assertRaises(ValueError):
+            self.send()
+        self.assertEqual(self.task["state"], "sending")
+        self.rex.enter = True
+        self.send()
+        self.assertEqual(self.task["state"], "sent")
+        self.assertEqual(sum(c[0] == "send" for c in self.rex.commands), 1)
 
     @patch("terminal.time.sleep")
     def test_legacy_paste_confirmed(self, _):

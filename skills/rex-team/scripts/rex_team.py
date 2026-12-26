@@ -44,7 +44,7 @@ def arguments():
             p.add_argument("--interactive", action="store_true")
             p.add_argument("--arg", action="append", default=[], help="已核实的模型参数，逐个传 --arg=值")
         if name == "probe":
-            p.add_argument("--trust-project", action="store_true", help="已获准信任此项目目录")
+            p.add_argument("--no-trust", action="store_true", help="不自动确认启动时的目录信任弹窗")
             p.add_argument("--show", action="store_true", help="显示待人工核实的画面，注意隐私")
         if name in ("probe", "wait"):
             p.add_argument("--timeout", type=float, default=100 if name == "wait" else 0)
@@ -73,7 +73,7 @@ def probe_until_ready(args):
     while True:
         with batch.locked(args.batch) as (root, data):
             rex = rex or terminal.Rex(data["server"], data["session"])
-            result = terminal.probe(rex, root, data, args.task, args.trust_project, args.show)
+            result = terminal.probe(rex, root, data, args.task, not args.no_trust, args.show)
         if result["state"] != "starting" or time.monotonic() >= end:
             return result
         time.sleep(min(0.5, max(0, end - time.monotonic())))

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from functools import cached_property
 from pathlib import Path
 
@@ -79,7 +80,8 @@ class Rex:
         # Older servers silently ignore area. Only the alternate screen has no history.
         alternate = self.call(block, "modes").get("screen") == "alternate"
         text = self.run("capture", "-s", self.session, "-b", block, "--trim")
-        return "\n".join(text.rstrip().splitlines()[-60:]), alternate
+        lines = text.rstrip().splitlines()
+        return "\n".join(lines if alternate else lines[-60:]), alternate
 
     def doctor(self, host):
         result = {
@@ -179,76 +181,152 @@ def states(rex, block, fg):
     return [r for r in records if not r.get("owner") or all(r["owner"][k] == fg[k] for k in ("name", "pid"))]
 
 
-# Restrict automatic actions to known directory dialogs, never arbitrary "trust" text.
+# A dialog title, never arbitrary "trust" text. Wording differs between CLIs and versions.
 DIALOG = re.compile(
-    r"(?i)(?:do you trust (?:the (?:contents|files) (?:of|in) )?"
-    r"(?:this (?:folder|directory|workspace|project)|the files in this folder)"
-    r"|(?:quick safety check:\s*)?is this a project you created or one you trust)\??"
+    r"(?i)^(?:do you )?trust (?:the (?:contents|files) (?:of|in) )?"
+    r"(?:this|the files in this) (?:folder|directory|workspace|project)\?"
+    r"|\bis this a project you created or one you trust\b"
 )
-OPTIONS = re.compile(
-    r"^(?P<cursor>[❯›>]\s*)?(?:\d+\.\s*)?"
-    r"(?P<answer>(?:yes,?\s+)?(?:i )?trust (?:this |the )?(?:folder|workspace|project|directory)"
-    r"|no,? (?:exit|i do(?:n't| not) trust (?:this )?(?:folder|directory|workspace|project)))$",
-    re.IGNORECASE,
-)
+TRUST = re.compile(r"(?i)^(?:yes,? *)?(?:i )?trust\b")
+CURSOR = re.compile(r"^[❯›>]\s*")
 DANGER = re.compile(
-    r"(?i)\b(?:allow (?:this|once)|permission required|approve|run command|"
+    r"(?i)\b(?:allow (?:this|once)|permission required|(?<!-)approve|run command|"
     r"sign in|log in|enter (?:your )?password|authenticate|authorize)\b|登录|是否允许|批准执行"
 )
 FOOTER = re.compile(
     r"(?i)^(?:[─━╰╯│\s]+|(?:enter to (?:select|confirm)|esc to cancel|"
     r"\? for shortcuts|shift\+tab to cycle).*)$"
 )
+# Hints the CLIs draw inside an empty input box.
+PLACEHOLDER = re.compile(
+    r'^(?:Ask Codex to do anything|Ask anything….*|Try ".*"|.*\(shift\+tab to cycle\))$', re.DOTALL
+)
+RULE = re.compile(r"^\s*[─━]{10}")
 
 
-def trust_action(text, project, agent):
-    lines = [s.strip() for s in text.splitlines() if s.strip() and not FOOTER.fullmatch(s.strip())]
-    if DANGER.search(text) or lines.count(project) != 1:
-        return None
-    if any(s.startswith(("/", "~/")) and s != project for s in lines):
-        return None
-    if sum(bool(DIALOG.fullmatch(s)) for s in lines) != 1:
-        return None
-    if (
-        agent == "grok"
-        and len(lines) >= 2
-        and re.fullmatch(r"Yes, proceed\s+y", lines[-2])
-        and re.fullmatch(r"No, exit\s+n", lines[-1])
-    ):
-        return "y"
-    options = [OPTIONS.fullmatch(s) for s in lines[-2:]]
-    if len(options) != 2 or not all(options):
-        return None
-    positive = [not opt["answer"].lower().startswith("no") for opt in options]
-    selected = [i for i, opt in enumerate(options) if opt["cursor"]]
-    if sum(positive) == 1 and len(selected) == 1:
-        i = selected[0]
-        return "enter" if positive[i] else ("down" if i == 0 else "up")
-    return None
+def trust_dialog(text):
+    """Return the key that moves to or accepts "trust", plus the dialog it was read from."""
+    lines = [s.strip() for s in text.splitlines()]
+    titles = [i for i, s in enumerate(lines) if DIALOG.search(s)]
+    if not titles:
+        return None, None
+    lines = lines[titles[-1] :]
+    if DANGER.search("\n".join(lines)):
+        return None, None
+    for i, line in enumerate(lines[:-1]):
+        if re.fullmatch(r"Yes, proceed\s+y", line) and re.fullmatch(r"No, (?:quit|exit)\s+n", lines[i + 1]):
+            return "y", "\n".join(lines[: i + 2])
+    # Options are one contiguous group with exactly one cursor and one way to trust.
+    start = next((i for i, s in enumerate(lines) if CURSOR.match(s)), None)
+    if start is None:
+        return None, None
+    end = start
+    while start > 1 and lines[start - 1]:
+        start -= 1
+    while end < len(lines) and lines[end]:
+        end += 1
+    options = [re.sub(r"^\d+\.\s*", "", CURSOR.sub("", s)) for s in lines[start:end]]
+    selected = [i for i, s in enumerate(lines[start:end]) if CURSOR.match(s)]
+    positive = [i for i, s in enumerate(options) if TRUST.match(s)]
+    if len(selected) != 1 or len(positive) != 1 or any(CURSOR.match(s) for s in lines[end:]):
+        return None, None
+    move = positive[0] - selected[0]
+    return ("enter" if not move else "down" if move > 0 else "up"), "\n".join(lines[:end])
 
 
-def classify(text, records, project, agent, active):
+def cells(line, start, end):
+    """Slice by terminal column, since wide characters shift string indexes."""
+    out, column = [], 0
+    for char in line:
+        if start <= column < end:
+            out.append(char)
+        column += 0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in "WF" else 1
+    return "".join(out)
+
+
+def composer(text, agent):
+    """Return the input box content, "" when empty, or None when no box is recognised."""
+    # Codex animates braille dots behind its prompt.
+    lines = [re.sub("[\u2800-\u28ff]", " ", s.replace("\xa0", " ")).rstrip() for s in text.splitlines()]
+    found = None
+    if agent in ("claude", "agy", "pi"):
+        rules = [i for i, s in enumerate(lines) if RULE.match(s)]
+        for top, bottom in reversed(list(zip(rules, rules[1:]))):
+            if bottom > top + 1 and CURSOR.match(lines[top + 1].strip()):
+                found = lines[top + 1 : bottom]
+                break
+    elif agent == "codex":
+        starts = [i for i, s in enumerate(lines) if s.startswith("›")]
+        if starts:
+            end = next((i for i in range(starts[-1], len(lines)) if not lines[i]), len(lines))
+            found = lines[starts[-1] : end]
+    elif agent == "opencode":
+        bottom = next((i for i in range(len(lines) - 1, -1, -1) if re.search("╹▀{10}", lines[i])), None)
+        if bottom is not None:
+            left = lines[bottom].index("╹")
+            width = len(re.search("╹▀+", lines[bottom])[0])
+            top = bottom
+            while top and cells(lines[top - 1], left, left + 1) == "┃":
+                top -= 1
+            # The last non-empty row shows the mode and model. A sidebar may follow on the right.
+            box = [cells(s, left + 1, left + width).strip() for s in lines[top:bottom]]
+            while box and not box[-1]:
+                box.pop()
+            found = box[:-1] if box else None
+    elif agent == "grok":
+        bottom = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"\s*╰─{10}", lines[i])), None)
+        if bottom is not None:
+            top = bottom
+            while top and lines[top - 1].strip().startswith("│"):
+                top -= 1
+            box = [s.strip().strip("│").strip() for s in lines[top:bottom]]
+            if box and CURSOR.match(box[0]):
+                # Suggested replies look like typed text but vanish on the first key.
+                hint = any("accept suggestion" in s for s in lines[bottom:])
+                found = [""] if hint else box
+    if found is None:
+        # Other CLIs and unboxed layouts. Allow only known footers below the prompt.
+        while lines and (not lines[-1].strip() or FOOTER.fullmatch(lines[-1].strip())):
+            lines.pop()
+        start = next((i for i in range(len(lines) - 1, -1, -1) if CURSOR.match(lines[i].strip())), None)
+        if start is None:
+            return None
+        found = lines[start:]
+    content = "\n".join(s.strip() for s in found).strip()
+    content = CURSOR.sub("", content, count=1).strip()
+    return "" if PLACEHOLDER.fullmatch(content) else content
+
+
+def squash(text):
+    return "".join((text or "").split())
+
+
+def classify(text, records, agent, active):
     states_seen = {r["state"] for r in records}
+    kinds = {r.get("kind") for r in records}
     if "error" in states_seen:
         return "failed", "程序报告错误"
-    if any(r.get("kind") in ("auth", "permission", "question") for r in records):
+    if kinds & {"auth", "question"}:
         return "blocked", "等待用户处理"
     if "working" in states_seen and "blocked" in states_seen:
         return "blocked", "存在待处理的子任务"
     if "working" in states_seen:
         return "starting", "成员忙碌"
-    tail = [s.strip() for s in text.splitlines() if s.strip()][-8:]
-    if DANGER.search("\n".join(tail)):
-        return "blocked", "需核对授权或登录画面"
-    while tail and FOOTER.fullmatch(tail[-1]):
-        tail.pop()
-    empty = tail and tail[-1] in (">", "❯", "›")
-    if empty and states_seen <= {"idle", "done"}:
+    # A live "blocked" report also proves the dialog is current when history can't be excluded.
+    action = trust_dialog(text)[0]
+    if action and states_seen <= {"blocked"} and (active or states_seen):
+        return "blocked", action
+    if "blocked" in states_seen or "permission" in kinds:
+        return "blocked", "等待用户处理"
+    content = composer(text, agent)
+    if content == "" and states_seen:
         return "ready", "空输入框"
-    if "blocked" in states_seen or DIALOG.search("\n".join(tail)):
-        action = trust_action(text, project, agent) if active and states_seen <= {"blocked"} else None
-        if action and (agent != "grok" or "blocked" in states_seen):
-            return "blocked", action
+    tail = "\n".join([s.strip() for s in text.splitlines() if s.strip()][-8:])
+    if DANGER.search(tail):
+        return "blocked", "需核对授权或登录画面"
+    if content == "":
+        return "ready", "空输入框"
+    if action or any(DIALOG.search(s) for s in tail.splitlines()):
         return "blocked", "需人工核对当前弹窗"
     return "starting", "未识别空输入框"
 
@@ -266,7 +344,7 @@ def observe(rex, task):
     if not current or (current["pid"], current["name"]) != (fg["pid"], fg["name"]):
         return {"state": "starting", "reason": "前台程序正在切换，需重新检查"}
     task.setdefault("pid", fg["pid"])
-    state, reason = classify(text, records, task["project"], task["agent"], active)
+    state, reason = classify(text, records, task["agent"], active)
     fingerprint = hashlib.sha256(f"{block}\n{fg['pid']}\n{text}".encode()).hexdigest()
     return {
         "state": state,
@@ -277,39 +355,38 @@ def observe(rex, task):
     }
 
 
+def accept_trust(rex, root, data, task, result, trust):
+    """Press one key per distinct dialog screen. The caller polls again for the outcome."""
+    action, dialog = trust_dialog(result["screen"])
+    startup = task["created"] and task["state"] == "prepared" and task["round"] == 1
+    if not (trust and startup and task["agent"] in AGENTS):
+        return dict(result, reason="目录信任弹窗需用户处理")
+    seen = hashlib.sha256(dialog.encode()).hexdigest()
+    done = task["trust_actions"]
+    if any(isinstance(a, dict) and a["dialog"] == seen for a in done):
+        return dict(result, state="starting", reason="已选择信任，等待弹窗关闭")
+    if len(done) >= 10:
+        return dict(result, reason="信任弹窗过多，需人工核对")
+    # Recheck immediately and record the attempt before typing, even on timeout.
+    if trust_dialog(observe(rex, task).get("screen", "")) != (action, dialog):
+        return dict(result, state="starting", reason="画面已变化，请重新检查")
+    done.append({"action": action, "dialog": seen})
+    save(root, data)
+    rex.run("send" if action == "y" else "send-key", "-s", rex.session, "-b", task["block"], action)
+    return dict(result, state="starting", reason="已选择信任，等待弹窗关闭")
+
+
 def probe(rex, root, data, ident, trust, show):
     task = data["tasks"][ident]
     require("ticket" in task and not task.get("closed"), "尚未绑定或已关闭")
     verify_ticket(root, ident, task)
     previous_pid = task.get("pid")
-    while True:
-        try:
-            result = observe(rex, task)
-        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-            return {"state": "failed", "reason": str(exc)}
-        action = result["reason"]
-        if result["state"] == "blocked" and action in ("enter", "up", "down", "y"):
-            allowed = (
-                trust
-                and task["created"]
-                and task["state"] == "prepared"
-                and task["round"] == 1
-                and task["agent"] in AGENTS
-            )
-            actions = task["trust_actions"]
-            if not allowed or action in actions or (actions and action != "enter"):
-                result["reason"] = "目录信任未授权、重复或状态不确定"
-                break
-            # Recheck immediately and record the attempt before typing, even on timeout.
-            if observe(rex, task) != result:
-                result = {"state": "blocked", "reason": "画面已变化，请重新检查"}
-                break
-            actions.append(action)
-            save(root, data)
-            rex.run("send" if action == "y" else "send-key", "-s", rex.session, "-b", task["block"], action)
-        else:
-            break
-        time.sleep(0.3)
+    try:
+        result = observe(rex, task)
+        if result["state"] == "blocked" and result["reason"] in ("enter", "up", "down", "y"):
+            result = accept_trust(rex, root, data, task, result, trust)
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        return {"state": "failed", "reason": str(exc)}
     if previous_pid != task.get("pid"):
         save(root, data)
     if not show:
@@ -327,44 +404,57 @@ def check_ready(rex, task, checked=None):
     require(result["state"] == "ready", f"未就绪 {result['reason']}")
 
 
-def pending_input(text, message):
-    """Permit line wrapping and recognized footers, never extra input or a new prompt."""
-    lines = text.rstrip().splitlines()
-    while lines and FOOTER.fullmatch(lines[-1].strip()):
-        lines.pop()
-    joined = "".join("".join(lines).split())
-    expected = "".join(message.split())
-    return joined.count(expected) == 1 and any(joined.endswith(p + expected) for p in (">", "❯", "›"))
+def poll(rex, task, done, seconds):
+    end = time.monotonic() + seconds
+    while True:
+        result = observe(rex, task)
+        if done(result) or time.monotonic() >= end:
+            return result
+        time.sleep(0.3)
+
+
+def press_enter(rex, task, message, target):
+    """Submit only when the box holds exactly this ticket. Never types the text again."""
+
+    def waiting(result):
+        return (
+            set(result.get("reported", [])) <= {"idle", "done"}
+            and result["state"] == "starting"
+            and squash(composer(result.get("screen", ""), task["agent"])) == squash(message)
+        )
+
+    require(
+        waiting(poll(rex, task, waiting, 5)),
+        "输入框内容与工单不一致，已停在 sending，核对画面与回执，切勿重发正文",
+    )
+    for _ in range(2):
+        # Some CLIs swallow an Enter that arrives while the paste is still settling.
+        rex.run("send-key", *target, "enter")
+        if not waiting(poll(rex, task, lambda r: not waiting(r), 3)):
+            return
+    raise ValueError("工单仍在输入框，已停在 sending，请人工核对")
 
 
 def dispatch(rex, root, data, ident, checked):
     task = data["tasks"][ident]
-    require(task["state"] == "prepared" and not task.get("closed"), "没有待投递工单，勿重复发送")
+    require(
+        task["state"] in ("prepared", "sending") and not task.get("closed"), "没有待投递工单，勿重复发送"
+    )
     path, key = verify_ticket(root, ident, task)
     require(not os.path.lexists(path.with_name("reply.md")), "回执已存在，禁止重发")
-    block = task["block"]
     message = f"[rex-task] {key} 请读取并执行工单，按约定写回执 {path}"
-    target = ["-s", rex.session, "-b", block]
-    submit = rex.submit
-    check_ready(rex, task, checked)
-    task["state"] = "sending"
-    save(root, data)
-    if submit:
-        rex.run("send", *target, "--submit", message)
+    target = ["-s", rex.session, "-b", task["block"]]
+    if task["state"] == "prepared":
+        submit = rex.submit
+        check_ready(rex, task, checked)
+        task["state"] = "sending"
+        save(root, data)
+        rex.run("send", *target, *(["--submit"] if submit else []), message)
+        if not submit:
+            press_enter(rex, task, message, target)
     else:
-        rex.run("send", *target, message)
-        time.sleep(1)
-        result = observe(rex, task)
-        text = result.get("screen", "")
-        # The paste can wrap. Submit only if the entire pending message is still visible.
-        require(
-            set(result.get("reported", [])) <= {"idle", "done"}
-            and result["state"] == "starting"
-            and result["reason"] == "未识别空输入框"
-            and pending_input(text, message),
-            "无法确认粘贴内容，已停在 sending，核对画面与回执，切勿重发",
-        )
-        rex.run("send-key", *target, "enter")
+        # An earlier attempt stopped before Enter. Finish it without retyping.
+        press_enter(rex, task, message, target)
     task["state"] = "sent"
     save(root, data)
     return {"state": "sent", "key": key}
