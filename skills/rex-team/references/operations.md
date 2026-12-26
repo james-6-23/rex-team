@@ -161,7 +161,7 @@ over_limit lists replies whose Conclusion section is too long or missing. It is 
 
 - If it passes, use `mark "$B" "$ID" accepted --note "What you actually verified"`. To reject use failed and give the counterexample. Only a task in review can be accepted, and the script checks the files again.
 - To follow up use `revise "$B" "$ID" --instruction "The counterexample and the scope of this round"`, then probe and dispatch the new round. Old replies are kept. If a member was waiting for permission and has not replied, continue the same round once that is resolved.
-- After delivery make sure nobody has taken over, the member is idle, nothing is typed and nobody wants to keep the pane, then use `close "$B" "$ID" --released`. It closes only a block that this batch opened and whose work is accepted. Do not close whole windows or sessions. If a member renamed the session by mistake, make sure nobody else did and restore the name.
+- After delivery make sure nobody has taken over, the member is idle, nothing is typed and nobody wants to keep the pane, then use `close "$B" "$ID" --released`. It closes only a block that this batch opened and whose work is accepted. Do not close whole windows or sessions. If a member renamed the session by mistake, make sure nobody else did and restore the name that doctor showed as label, with `rex session rename "$SESSION" "old name"`.
 
 ## Reports and archiving
 

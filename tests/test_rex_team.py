@@ -378,6 +378,12 @@ class HostTests(unittest.TestCase):
         moved = SCREENS["claude"]["trust"].replace("❯ No", "  No").replace("  Yes", "❯ Yes")
         self.assertEqual(terminal.trust_dialog(moved)[0], "enter")
 
+    def test_message_forbids_renaming_the_session_before_the_ticket_is_read(self):
+        message = terminal.ticket_message(Path("/tmp/B-1/T-01/r1/task.md"), "B-1/T-01/r1")
+        self.assertTrue(message.startswith("[rex-task] B-1/T-01/r1 Do not rename the session"))
+        self.assertTrue(message.endswith(" /tmp/B-1/T-01/r1/task.md"))
+        self.assertNotIn("\n", message)
+
     def test_unsent_text_is_never_ready(self):
         edits = {
             "claude": ("\n❯\n", "\n❯ 用户草稿\n"),

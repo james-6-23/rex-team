@@ -804,7 +804,10 @@ def poll(rex, task, done, seconds):
 
 
 def ticket_message(path, key):
-    return f"[rex-task] {key} Follow this ticket and write the reply it asks for {path}"
+    # REX tells every agent at startup to name the session on its first request. The ticket forbids it,
+    # but a member may act on that hint before it has opened the ticket.
+    rule = "Do not rename the session, the host takes care of it."
+    return f"[rex-task] {key} {rule} Follow this ticket and write the reply it asks for {path}"
 
 
 def unsent(result, task, message):
