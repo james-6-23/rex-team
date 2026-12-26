@@ -49,7 +49,7 @@ class PoolCase(base.Phase3):
         self.addCleanup(self.private.stop)
 
     def plan_pool(self, tasks, members=2, **extra):
-        self.plan.update(tasks=tasks, members=[{"agent": "codex"}] * members, **extra)
+        self.plan.update(tasks=tasks, members=[{"agent": "codex", "role": "开发"}] * members, **extra)
         return pool.prepare(self.plan, self.project, "block:host")
 
     def make_pool(self, tasks, members=2, launch=True, **extra):
@@ -160,7 +160,7 @@ class Planning(PoolCase):
         # Separate worktrees never touch each other's files.
         for name in ("one", "two"):
             (self.project / name).mkdir()
-        self.plan["members"] = members = [{"agent": "codex", "project": n} for n in ("one", "two")]
+        self.plan["members"] = members = [{"agent": "codex", "role": n, "project": n} for n in ("one", "two")]
         tasks = [
             task(f"T-0{i}", project=n, writes=["src"], reads=[]) for i, n in enumerate(("one", "two"), 1)
         ]
@@ -459,7 +459,7 @@ class Delivery(PoolCase):
         self.deliver("T-01")
         with self.assertRaisesRegex(ValueError, "未验收"):
             self.run_cli("close", task="M01", checked=None)
-        self.plan["tasks"] = [{"agent": "codex", **task("T-01")}]
+        self.plan["tasks"] = [{"agent": "codex", "role": "开发", **task("T-01")}]
         self.make()
         with self.assertRaisesRegex(ValueError, "固定分工"):
             self.run_cli("schedule", apply=False, timeout=0, checked=None)
@@ -522,6 +522,21 @@ class Following(PoolCase):
             result = live.watch(self.root, 0.2)
             self.assertEqual((result["reason"], result["triggered"]), ("receipt", ["T-03"]))
             self.assertIn("schedule", result["next"])
+
+    def test_panes_are_named_after_what_members_do(self):
+        def titles(*members):
+            self.plan.update(tasks=[task("T-01")], members=list(members))
+            data = pool.prepare(self.plan, self.project, "block:host")
+            return [terminal.pane_title(data, m) for m in data["members"]]
+
+        back, review = {"agent": "codex", "role": "账单实现"}, {"agent": "claude", "role": "安全审查"}
+        self.assertEqual(titles(back, review), ["账单实现 · Codex", "安全审查 · Claude"])
+        self.assertEqual(titles(back, back), ["账单实现 · Codex 1", "账单实现 · Codex 2"])
+        for bad in ({"agent": "codex"}, {**back, "role": "长" * 25}, {**back, "role": "两\n行"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                titles(bad)
+        with self.assertRaisesRegex(ValueError, "members"):
+            self.plan_pool([{**task("T-01"), "role": "开发"}])
 
     def test_resume_covers_members_and_changes_nothing(self):
         self.make_pool(six(), launch=False)

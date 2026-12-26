@@ -205,9 +205,59 @@ class Recovery(Phase3):
                     self.run_cli("adopt", task="T-01", missing=False, host=None)
                 self.assertEqual(len(self.rex.members), 1)
 
+    def label(self, n=1):
+        return self.rex.rows[f"block:m{n}"]["label"]
+
+    def test_panes_get_readable_titles(self):
+        self.make()
+        self.assertEqual((self.label(), self.task()["label"]), ("复现 · Codex", "复现 · Codex"))
+        self.rex.__init__(self.project)
+        self.make(2)
+        self.assertEqual([self.label(1), self.label(2)], ["复现 · Codex 1", "复现 · Codex 2"])
+        self.run_cli("dispatch", task="T-01", checked=None)
+
+    def test_title_is_optional_and_never_blocks_a_launch(self):
+        run = self.rex.run
+        for renamed in (False, True):  # The server may have done it before the client gave up.
+            with self.subTest(renamed=renamed):
+                self.rex.__init__(self.project)
+                self.make(launch=False)
+
+                def late(*args, renamed=renamed):
+                    if args[:2] != ("block", "rename"):
+                        return run(*args)
+                    if renamed:
+                        run(*args)
+                    raise subprocess.TimeoutExpired("rex", 15)
+
+                with patch.object(self.rex, "run", side_effect=late):
+                    self.run_cli("launch", task="T-01", arg=[], interactive=False)
+                label = "复现 · Codex" if renamed else terminal.pane_label(self.root, "T-01")
+                self.assertEqual((self.label(), self.task()["label"]), (label, label))
+                self.run_cli("dispatch", task="T-01", checked=None)
+
+    def test_interrupted_right_after_the_title_changed(self):
+        self.make(launch=False)
+        original = batch.save
+
+        def killed(root, data):
+            if data["tasks"]["T-01"].get("label") == "复现 · Codex":
+                raise OSError("killed")
+            original(root, data)
+
+        with patch.object(terminal, "save", side_effect=killed), self.assertRaises(OSError):
+            self.run_cli("launch", task="T-01", arg=[], interactive=False)
+        self.rex.commands.clear()
+        self.assertEqual(self.label(), "复现 · Codex")
+        self.assertEqual(self.task()["label"], terminal.pane_label(self.root, "T-01"))
+        self.assertEqual(self.plan_for()["action"], "adopt")
+        self.run_cli("adopt", task="T-01", missing=False, host=None)
+        self.assertEqual((self.task()["state"], self.task()["label"]), ("prepared", "复现 · Codex"))
+
     def test_ambiguous_or_replaced_pane_is_left_alone(self):
         self.make()
         self.edit(state="launching", drop=("block", "window", "ticket", "pid"))
+        self.rex.rows["block:m1"]["label"] = terminal.pane_label(self.root, "T-01")
         self.rex.rows["block:twin"] = {**self.rex.rows["block:m1"], "block_id": "block:twin"}
         step = self.plan_for()
         self.assertEqual(step["action"], "inspect")

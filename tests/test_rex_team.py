@@ -81,6 +81,9 @@ class FakeRex:
         return self.screen_text, self.active
 
     def run(self, *args):
+        if args[:2] == ("block", "rename"):
+            self.rows[args[-2]]["label"] = args[-1]
+            return ""  # Cosmetic, so not among the commands that reach a member.
         self.commands.append(args)
         if args[:2] == ("block", "close"):
             del self.rows[args[-1]]
@@ -110,7 +113,7 @@ class HostTests(unittest.TestCase):
             "goal": "验证",
             "inputs": "仅查看指定文件",
             "deadline": "15 分钟",
-            "tasks": [{"agent": "codex", "goal": "复现", "scope": "只读", "acceptance": "有证据"}],
+            "tasks": [{"agent": "codex", "role": "复现", "goal": "复现", "scope": "只读", "acceptance": "有证据"}],
         }
 
     def create(self, launch=True):

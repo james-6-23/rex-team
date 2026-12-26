@@ -135,7 +135,7 @@ class IsolatedRex(unittest.TestCase):
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "goal": goal, "scope": "只读", "acceptance": "有回执"}
+                {"agent": "teamfixture", "role": "测试", "goal": goal, "scope": "只读", "acceptance": "有回执"}
                 for goal in ("审查一", "审查二")
             ],
         }
@@ -165,7 +165,7 @@ class IsolatedRex(unittest.TestCase):
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
-            "tasks": [{"agent": "teamfixture", "goal": "独立工作", "scope": "只读", "acceptance": "有回执"}],
+            "tasks": [{"agent": "teamfixture", "role": "测试", "goal": "独立工作", "scope": "只读", "acceptance": "有回执"}],
         }
         root = self.cli("create", "-S", self.addr, "-s", self.session, "-b", self.host, plan=plan)["batch"]
         self.cli("launch", root, "T-01")
@@ -194,7 +194,7 @@ class IsolatedRex(unittest.TestCase):
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "goal": goal, "scope": "只读", "acceptance": "核对状态"}
+                {"agent": "teamfixture", "role": "测试", "goal": goal, "scope": "只读", "acceptance": "核对状态"}
                 for goal in ("权限阻塞", "空闲")
             ],
         }
@@ -217,7 +217,7 @@ class IsolatedRex(unittest.TestCase):
             "deadline": "测试结束",
             "source": "fixture",
             "tasks": [
-                {"agent": "teamfixture", "goal": f"任务 {i}", "scope": "只读", "acceptance": "有回执"}
+                {"agent": "teamfixture", "role": "测试", "goal": f"任务 {i}", "scope": "只读", "acceptance": "有回执"}
                 for i in range(len(modes))
             ],
         }
@@ -259,7 +259,7 @@ class IsolatedRex(unittest.TestCase):
                     "inputs": "仅模拟",
                     "deadline": "测试结束",
                     "source": "fixture",
-                    "tasks": [{"agent": "teamfixture", "goal": "x", "scope": "只读", "acceptance": "x"}]
+                    "tasks": [{"agent": "teamfixture", "role": "测试", "goal": "x", "scope": "只读", "acceptance": "x"}]
                     * count,
                 }
                 flags = ("-S", self.addr, "-s", self.session, "-b", self.host)
@@ -303,6 +303,9 @@ class IsolatedRex(unittest.TestCase):
                 block = self.cli("launch", root, first)["block"]
                 shutil.rmtree(Path(root) / first / "r1")
                 self.edit(root, first, ("block", "window", "ticket", "created"), state="launching")
+                # The readable title only comes after the ID is recorded.
+                name = f"{Path(root).name}-{first.replace('/', '-')}"
+                self.rex_quiet("block", "rename", "-s", self.session, block, name)
                 before, saved = self.panes(), (Path(root) / "batch.json").read_bytes()
                 plans = [self.cli("resume", root) for _ in range(2)]
                 self.assertEqual(plans[0], plans[1])
@@ -341,7 +344,7 @@ class IsolatedRex(unittest.TestCase):
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
-            "members": [{"agent": "teamfixture"}] * 2,
+            "members": [{"agent": "teamfixture", "role": "测试"}] * 2,
             "tasks": [
                 item("T-01", writes=["api"], reads=[], eligible_members=["M01"]),
                 item("T-02", depends_on=["T-01"], writes=["back"], reads=["api"], eligible_members=["M01"]),
@@ -403,7 +406,7 @@ class IsolatedRex(unittest.TestCase):
             "inputs": "仅模拟",
             "deadline": "测试结束",
             "source": "fixture",
-            "members": [{"agent": "teamfixture"}] * 2,
+            "members": [{"agent": "teamfixture", "role": "测试"}] * 2,
             "tasks": [
                 {"goal": "接手", "scope": "仅模拟", "acceptance": "有回执", "writes": ["."], "reads": []}
             ],

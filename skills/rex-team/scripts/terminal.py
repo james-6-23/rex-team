@@ -181,7 +181,48 @@ def private_flag(agent, cli_args, remote):
 
 
 def pane_label(root, ident):
+    """A name nobody else has, so an interrupted launch can still find its pane."""
     return f"{root.name}-{ident.replace('/', '-')}"
+
+
+NAMES = {
+    "claude": "Claude",
+    "codex": "Codex",
+    "opencode": "OpenCode",
+    "agy": "Antigravity",
+    "pi": "Pi",
+    "grok": "Grok",
+}
+
+
+def pane_title(data, ident):
+    """The name people see: what the member is responsible for, then its CLI."""
+
+    def name(task):
+        cli = NAMES.get(task["agent"], task["agent"])
+        return f"{task['role']} · {cli}" if task.get("role") else cli
+
+    mine = name(holder(data, ident))
+    same = [i for i, t in holders(data).items() if name(t) == mine and not t["reuse"]]
+    return f"{mine} {same.index(ident) + 1}" if len(same) > 1 else mine
+
+
+def retitle(rex, root, data, ident):
+    """Swap the launch name for the readable one. From here on the pane is known by its ID."""
+    task = holder(data, ident)
+    title = pane_title(data, ident)
+    allowed = (task["label"], title)
+    label = rex.target(task["block"]).get("label")
+    require(label in allowed, "新终端标签不符")
+    if label != title:
+        try:
+            rex.run("block", "rename", "-s", rex.session, task["block"], title)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass  # Only cosmetic. Keep whichever name the pane ended up with.
+        label = rex.target(task["block"]).get("label")
+        require(label in allowed, "新终端标签不符")
+    task["label"] = label
+    save(root, data)
 
 
 def shared_anchor(data, task, existing):
@@ -243,10 +284,9 @@ def launch(rex, root, data, ident, cli_args, interactive):
 
 def bind(rex, root, data, ident):
     task = holder(data, ident)
-    row = rex.target(task["block"])
     if task["created"]:
-        require(row.get("label") == task["label"], "新终端标签不符")
-    task["window"] = row["window_id"]
+        retitle(rex, root, data, ident)
+    task["window"] = rex.target(task["block"])["window_id"]
     block = task["block"]
     if ident in data.get("members", {}):
         task["state"] = "open"
@@ -292,8 +332,12 @@ def adopt(rex, root, data, ident, missing):
         require(len(found) == 1, f"标签 {label} 匹配到 {len(found)} 个终端，保留现场并人工核对 {found}")
         require(all(t.get("block") != found[0] for t in holders(data).values()), "成员 block 已占用")
         task.update(block=found[0], created=True, label=label)
+    row = rex.target(task["block"])
+    # The launch may have stopped right after the pane got its readable name.
+    allowed = (task["label"], pane_title(data, ident)) if task["created"] else (row.get("label"),)
+    require(row.get("label") in allowed, "新终端标签不符")
     # Raises when the pane was replaced, exited or runs in another directory.
-    identity(rex, {**task, "window": rex.target(task["block"])["window_id"]})
+    identity(rex, {**task, "window": row["window_id"], "label": row.get("label")})
     task["state"] = "binding"
     return bind(rex, root, data, ident)
 

@@ -32,12 +32,13 @@ def prepare(plan, project, host):
         name = spec.get("id", f"M{i:02d}")
         require(isinstance(name, str) and MEMBER_ID.fullmatch(name), f"成员编号应为 M01 这样的格式 {name}")
         require(name not in members, f"成员编号重复 {name}")
-        members[name] = {k: item[k] for k in ("agent", "project", "reuse", "state", "trust_actions", "times")}
+        kept = ("agent", "role", "project", "reuse", "state", "trust_actions", "times")
+        members[name] = {k: item[k] for k in kept}
     for spec in tasks:
         require("agent" not in spec and "reuse" not in spec, "成员池中由 members 指定 CLI 和复用终端")
-    data = batch.prepare(
-        {**plan, "tasks": [{**t, "agent": "member"} for t in tasks]}, project, host or "unused"
-    )
+        require("role" not in spec, "成员池中 role 写在 members 里")
+    owned = [{**t, "agent": "member", "role": "成员"} for t in tasks]
+    data = batch.prepare({**plan, "tasks": owned}, project, host or "unused")
     items = {}
     for i, (spec, item) in enumerate(zip(tasks, data["tasks"].values()), 1):
         name = spec.get("id", f"T-{i:02d}")
@@ -45,7 +46,7 @@ def prepare(plan, project, host):
             isinstance(name, str) and TASK_ID.fullmatch(name) and name[0] == "T", f"任务编号应为 T-01 {name}"
         )
         require(name not in items, f"任务编号重复 {name}")
-        del item["agent"], item["reuse"]
+        del item["agent"], item["role"], item["reuse"]
         items[name] = {**item, **links(spec, item, members)}
     limit = plan.get("max_parallel", len(members))
     require(type(limit) is int and limit > 0, "max_parallel 必须是正整数")

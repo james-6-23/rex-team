@@ -144,6 +144,10 @@ def prepare(plan, project, host):
             reused.add(one_line(block))
         elif layout == "here":
             require(host, "当前 tab 分屏必须明确主持人 block")
+        role = one_line(spec["role"]) if spec.get("role") else None
+        # The user tells members apart by this, so it is asked for before anything is opened.
+        require(role or block, "请给每名成员写 role，说明承担的职责，用作窗格标题，如“账单实现”")
+        require(not role or len(role) <= 24, f"role 用作窗格标题，不超过 24 字 {role}")
         limit = spec.get("limit", 400 if discussion else 300)
         require(type(limit) is int and limit > 0, "字数必须是正整数")
         root = (project / spec.get("project", ".")).resolve(strict=True)
@@ -151,6 +155,7 @@ def prepare(plan, project, host):
         task = {k: one_line(spec[k]) for k in ("goal", "scope", "acceptance")}
         task.update(
             agent=agent,
+            role=role,
             project=one_line(str(root)),
             reuse=block,
             limit=limit,
@@ -267,7 +272,8 @@ def save(root, data):
     if data.get("archived"):
         lines.append(f"- archived  {data['archived']['at']}  {data['archived']['note']}")
     for ident, member in data.get("members", {}).items():
-        lines.append(f"- {ident}  {member['agent']}  {member['state']}  {member.get('block', '未启动')}")
+        who = f"{member.get('role') or ''} {member['agent']}".strip()
+        lines.append(f"- {ident}  {who}  {member['state']}  {member.get('block', '未启动')}")
     for ident, task in data["tasks"].items():
         lines += [
             "",

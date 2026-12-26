@@ -29,13 +29,14 @@ python3 "$RT" create -s "$SESSION" --project "$ROOT" <<'JSON'
   "inputs": "项目中的解析器与现有本地 fixture，不请求外部 API",
   "deadline": "投递后 15 分钟",
   "tasks": [
-    {"agent":"claude","goal":"审查解析实现","scope":"只读 src，不改项目","acceptance":"给出触发条件和文件行号"},
-    {"agent":"codex","goal":"复核测试覆盖","scope":"只读 tests，临时文件仅放本轮目录","acceptance":"列出本地复现命令、预期和实际"}
+    {"agent":"claude","role":"审查实现","goal":"审查解析实现","scope":"只读 src，不改项目","acceptance":"给出触发条件和文件行号"},
+    {"agent":"codex","role":"复核测试","goal":"复核测试覆盖","scope":"只读 tests，临时文件仅放本轮目录","acceptance":"列出本地复现命令、预期和实际"}
   ]
 }
 JSON
 ```
 
+- role 是成员承担的职责，新建的成员必填，不超过 24 字，写成用户一眼能懂的短语，如“账单实现”“安全审查”，不写编号、CLI 名或“成员一”。同批成员的 role 要能区分彼此。窗格标题为“账单实现 · Codex”，完全相同时才加序号。
 - layout 用 tabs（每人新 tab）、shared（新 tab 内分屏）或 here（主持人旁分屏，create 必须加 `-b "$HOST_BLOCK"`）。已确认主持人时其他布局也登记 -b。新建均保留当前焦点。
 - 分屏由脚本按人数和窗口大小排成网格，不要自己切分。create 返回的 grid 给出列数、行数和每格的大致列宽、行高（pane）。small 为 true 表示每格小于 50×14，提示文字会被截断，先告诉用户并建议改用新 tab，用户坚持才继续。
 - dispatch 自动编号 T-01、T-02。discussion 至少两人，编号 D-01/M01、D-01/M02。先讨论再实施时按 [圆桌](discussion.md) 分开建批次。
@@ -51,7 +52,7 @@ JSON
 {
   "mode": "dispatch", "layout": "shared", "source": "用户指定", "goal": "实现并联调",
   "inputs": "README.md", "deadline": "每项投递后 15 分钟",
-  "members": [{"agent": "claude"}, {"agent": "codex"}],
+  "members": [{"agent": "claude", "role": "接口与后端"}, {"agent": "codex", "role": "审查后端"}],
   "max_parallel": 2,
   "tasks": [
     {"id":"T-01","goal":"定稿接口","scope":"只写 api","acceptance":"含签名和示例","reads":[],"writes":["api"],"eligible_members":["M01"]},
@@ -61,6 +62,7 @@ JSON
 }
 ```
 
+- role 写在 members 里，概括该成员在整批中的主要职责，兼做审查时一并写明，如“账单实现与互审”。标题在启动时确定，不随每次派单改变。
 - 成员编号按顺序为 M01、M02，也可用 id 指定。members 每项可写 project 和 reuse，规则与单任务相同。复用的终端启动时未必获准写入批次目录，codex、agy 尤其要先确认。
 - depends_on 是前置任务，review_of 是被审任务，eligible_members 是可接单的成员，省略表示不限。用户指定负责人时只写该成员。成员只能接自己工作目录里的任务。
 - reads、writes 写项目内的相对目录或文件，不用通配符。[] 表示没有，省略表示不清楚，按整个项目处理。审查任务的 writes 固定为空，reads 默认取被审任务的写入范围。
@@ -105,6 +107,8 @@ python3 "$RT" dispatch "$B" "$ID"
 ```
 
 逐个执行并核实结果。shared 先 launch 首位新成员，其余依次启动。中途有人退出或被移走时，新成员改为对半切分最宽裕的一格。launch 使用 run 或 split 返回的 block_ids[0]，分屏的 anchor_id 是原终端。按需加 --interactive。保留用户指定的模型、供应商和推理强度，查对应 CLI 帮助后用多次 --arg=值 逐个传参。不传凭据或跳过权限的参数。codex、agy 自动添加仅覆盖该任务各轮的 --add-dir；claude、opencode、pi、grok 沿用自身授权。其他 CLI 由主持人先确认可执行文件、前台身份和交互方式。不要把 shell 当成员。
+
+窗格标题由脚本按 role 和 CLI 命名。标题只供查看，操作一律用 block ID。launch 之后不要改标题，否则脚本会判为终端已更名而停止投递。向用户汇报时用标题称呼成员，必要时附编号。
 
 probe 返回终端状态，和工单验收分开。ready 表示识别到空输入框，starting 表示初始化中、工作中或尚未识别输入框，blocked 表示需要核对弹窗，failed 表示进程、身份或查询异常。program_status 可能没有记录，done 也可能来自已退出的程序。需结合 process、目录、输入框和当前进程的记录。仅需人工核实时加 --show，注意输出可能含隐私。脚本按显示样式区分输入框里的文字，CLI 自己画的暗色提示算空框，正常颜色的文字算草稿，与提示写什么无关。取不到样式时只认各 CLI 已知的提示语。识别不了时，主持人核实是空输入框后，才可把本次 fingerprint 传给 dispatch 或 close 的 --checked，成员池用 `schedule "$B" --apply --checked M01=fingerprint`。放行只对这一份画面有效，画面一变就要重新核实。放行后脚本会核对工单完整显示在画面上再按 Enter，看不出已提交就停在 sending，核对画面后可带新的 fingerprint 再 dispatch 一次，只补 Enter。已有输入、状态不明、登录页、权限弹窗和运行中的程序一律不投递。
 
