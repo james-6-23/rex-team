@@ -766,8 +766,14 @@ class Changes(PoolCase):
         self.assertEqual(self.names(found["changed"]), expected)
         self.assertEqual(self.names(found["outside"]), {"docs/a.md": "modified"})
         self.assertEqual(self.names(found["other_members"]), {"web/other.js": "added"})
-        self.assertEqual(monitor.wait(self.root, 0)["outside_scope"], {"T-01": ["docs/a.md"]})
-        self.assertIn("added src/new?name.py", Path(self.run_cli("report")["report"]).read_text())
+        result = monitor.wait(self.root, 0)
+        self.assertEqual(result["outside_scope"], {"T-01": ["docs/a.md"]})
+        self.assertEqual(result["other_scope"], {"T-01": {"T-02": ["web/other.js"]}})
+        text = Path(self.run_cli("report")["report"]).read_text()
+        self.assertIn("added src/new?name.py", text)
+        self.assertIn("In the scope of T-02, author unknown  web/other.js", text)
+        # Usually the other member's own work, so it is not listed as a problem.
+        self.assertNotIn("web/other.js", text.split("## Problems")[1].split("\n## ")[0])
 
     def test_git_project_including_a_commit_by_the_member(self):
         self.check(self.repo())

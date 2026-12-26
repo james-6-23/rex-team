@@ -171,13 +171,16 @@ def finish(root, data, ident):
         task["changes"] = {"unknown": f"could not check what changed, {exc}"}
         return
     since = when(task["times"]["sending"])
-    others = [t for i, t in data["tasks"].items() if i != ident and overlapped(t, since)]
-    mine, shared, outside = {}, {}, {}
+    others = {i: t for i, t in data["tasks"].items() if i != ident and overlapped(t, since)}
+    mine, shared, outside, owners = {}, {}, {}, {}
     for path, kind in found.items():
+        theirs = [i for i, t in others.items() if any(within(path, w) for w in t["writes"] or [])]
         if any(within(path, w) for w in ([task["project"]] if task["writes"] is None else task["writes"])):
             mine[path] = kind
-        elif any(within(path, w) for t in others for w in (t["writes"] or [])):
+        elif theirs:
             shared[path] = kind
+            for other in theirs:
+                owners.setdefault(other, []).append(show(path, task["project"]))
         else:
             outside[path] = kind
     delivered = dict.fromkeys(mine)
@@ -197,6 +200,8 @@ def finish(root, data, ident):
         "record": str(path),
         "changed": len(mine),
         "outside": [show(p, task["project"]) for p in outside][:20],
+        # Most likely the other member's own work, but nothing on disk proves who wrote it.
+        "others": {i: files[:20] for i, files in owners.items()},
     }
 
 

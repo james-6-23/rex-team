@@ -88,6 +88,7 @@ ZH = {
     "Follow-up": "追问",
     "Conclusion": "结论",
     "Changes": "改动",
+    "In the scope of {task}, author unknown": "落在 {task} 的范围内，无法确定作者",
     "Host's note": "主持人记录",
     "Ticket": "工单",
     "Reply": "回执",

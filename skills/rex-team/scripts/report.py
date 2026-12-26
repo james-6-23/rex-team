@@ -73,6 +73,8 @@ def markdown(root, data, errors):
             if "changes" in item:
                 outline = changes.outline(root, ident, item, task["project"], lang)
                 body.append(f"  - {t('Changes')}  {outline}")
+                for other, files in item["changes"].get("others", {}).items():
+                    body.append(f"  - {t('In the scope of {task}, author unknown', task=other)}  {names(files)}")
                 if item["changes"].get("outside"):
                     problems.append(
                         t(
