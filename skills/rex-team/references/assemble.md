@@ -40,6 +40,16 @@ There are three placements. Choose the recommended one by the size of the recomm
 
 A split beyond the limit may still be listed, but its description must say that the panes will be small. When teams differ in size, check against the largest.
 
+Word this question by what the user will see, not by how the panes are split. Ask only where the members' terminals should open. Each label names the place, and each description gives one benefit, then the number of members that fit. Take the numbers from room and put them in the option they belong to, not in the question. Call the members "members" and this conversation "this chat". Do not write "I" or "the host". For example, with room for 2 here and 4 in a new tab:
+
+| Label | Description |
+|---|---|
+| Split here (recommended) | Next to this chat, so progress is always in view. Fits up to 2 members, 3 would be cramped |
+| Together in one new tab | Leaves this tab as it is and shows all members side by side. Fits up to 4 |
+| One tab per member | The largest view for each and no limit on members, but you switch tabs to look at them |
+
+Mention cramped panes only when a team on offer exceeds the limit.
+
 If the user only says "new tab", give every member a new tab. If the user only says "split", split the current tab. Do not ask about placement when only existing terminals are reused. When the host cannot confirm which block it is in, do not offer to split the current tab, and never use the focused window instead. If the user asked for a split but the place is unclear, ask them to name the session and the pane to split beside. If the session is confirmed but the host's position is unknown, both layouts with new tabs are available.
 
 ## Which tool to ask with
