@@ -208,6 +208,15 @@ def drift(root, ident, task):
     return [show(p, task["project"]) for p, seen in found.items() if digest(p) != seen]
 
 
+def unverified(task):
+    """Why edits after delivery could go unnoticed, or None. A new round still covers earlier files."""
+    for item in [task, *task["history"]]:
+        if "unknown" in item.get("changes", {}):
+            reason = item["changes"]["unknown"]
+            return f"第 {item['round']} 轮{reason}。无法自动发现越界和交付后的改动，请人工核对"
+    return None
+
+
 def outline(root, ident, item, project, longest=20):
     """A short list for tickets and reports."""
     if "changes" not in item:

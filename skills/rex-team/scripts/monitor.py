@@ -149,6 +149,13 @@ def scan(directory, selected=None, force=False):
         }
         if outside:
             result["outside_scope"] = outside
+        unchecked = {
+            i: changes.unverified(t)
+            for i, t in tasks.items()
+            if t["state"] in ("review", "failed", "blocked")
+        }
+        if any(unchecked.values()):
+            result["unverified"] = {i: reason for i, reason in unchecked.items() if reason}
         return data, result
 
 

@@ -216,11 +216,12 @@ def blockers(data, ident):
 def candidates(data, ident, free=False):
     """Members allowed to take a task, busy or not. free also looks past the usual owner."""
     task = data["tasks"][ident]
-    if task.get("pinned") and not free:
-        return [task["pinned"]]
     able = task["eligible_members"]
     if task.get("review_of"):
         able = [m for m in able if m not in authors(data["tasks"][task["review_of"]])]
+    # The usual reviewer may have taken over the rework since, and is then an author too.
+    if task.get("pinned") in able and not free:
+        return [task["pinned"]]
     waiting = [data["tasks"][r] for r in reviews(data, ident)]
     # Don't let the only possible reviewer write the change.
     return [m for m in able if all(set(r["eligible_members"]) - {m} - authors(task) for r in waiting)]

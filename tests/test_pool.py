@@ -671,6 +671,48 @@ class Handover(PoolCase):
         self.assertEqual(self.go()["dispatched"][0], {"task": "T-01", "member": "M02", "round": 2})
         self.assertIn("修复边界", (self.folder()[0] / "task.md").read_text())
 
+    def reviewer_takes_over(self, **review):
+        """M02 reviews T-01, then finishes the rework after its author is gone."""
+        self.make_pool(
+            [task("T-01", writes=["src"], reads=[]), task("T-02", review_of="T-01", **review)], members=3
+        )
+        self.go()
+        self.deliver("T-01")
+        self.assertEqual(self.pairs(self.go()), [("T-02", "M02")])
+        self.deliver("T-02")
+        self.mark("T-02")
+        self.mark("T-01", "failed")
+        self.run_cli("revise", task="T-01", instruction="修复边界")
+        self.lose("M01")
+
+    def test_reviewer_who_took_over_the_rework_never_reviews_it(self):
+        self.reviewer_takes_over()
+        self.hand_over("T-01", to="M02")
+        self.assertEqual(self.pairs(self.go()), [("T-01", "M02")])
+        self.deliver("T-01")
+        self.run_cli("revise", task="T-02", instruction="复验")
+        # The usual reviewer is free, but wrote this version.
+        self.work("M03")
+        result = self.go()
+        self.assertEqual(self.pairs(result), [])
+        self.assertIn("M03", str(result["waiting"]["T-02"]))
+        self.assertNotIn("M02", str(result["waiting"]["T-02"]))
+        self.work("M03", busy=False)
+        self.assertEqual(self.pairs(self.go()), [("T-02", "M03")])
+        self.deliver("T-02")
+        self.mark("T-02")
+        self.mark("T-01")
+
+    def test_only_reviewer_cannot_take_over_the_rework(self):
+        self.reviewer_takes_over(eligible_members=["M02"])
+        with self.assertRaisesRegex(ValueError, "候选成员"):
+            self.hand_over("T-01", to="M02")
+        self.hand_over("T-01")
+        self.assertEqual(self.pairs(self.go()), [("T-01", "M03")])
+        self.deliver("T-01")
+        self.run_cli("revise", task="T-02", instruction="复验")
+        self.assertEqual(self.pairs(self.go()), [("T-02", "M02")])
+
 
 class Changes(PoolCase):
     def repo(self):
@@ -790,6 +832,35 @@ class Changes(PoolCase):
         self.deliver("T-01")
         self.assertIn("太大", self.task()["changes"]["unknown"])
         self.mark("T-01")
+
+    def test_host_is_told_when_later_edits_would_go_unnoticed(self):
+        self.make_pool([task("T-01", writes=["src"], reads=[]), task("T-02", writes=["web"], reads=[])])
+        real = changes.fingerprint
+        with patch.object(changes, "fingerprint", side_effect=[ValueError("太大"), real(str(self.project))]):
+            self.go()
+        self.deliver("T-01")
+        self.deliver("T-02")
+        views = [monitor.wait(self.root, 0), live.status(self.root), self.go(), live.watch(self.root, 0)]
+        for result in views:
+            self.assertEqual(list(result["unverified"]), ["T-01"])
+            self.assertIn("太大", result["unverified"]["T-01"])
+        marked = self.run_cli("mark", task="T-01", state="accepted", note="已人工核对")
+        self.assertIn("太大", marked["unverified"]["T-01"])
+        self.assertNotIn("unverified", self.run_cli("mark", task="T-02", state="accepted", note="已复核"))
+        self.assertNotIn("unverified", live.status(self.root))
+        self.assertIn("太大", str(self.run_cli("report")["problems"]))
+
+    def test_gap_in_an_earlier_round_is_still_reported(self):
+        self.make_pool([task("T-01", writes=["src"], reads=[])])
+        with patch.object(changes, "fingerprint", side_effect=ValueError("太大")):
+            self.go()
+        self.deliver("T-01")
+        self.mark("T-01", "failed")
+        self.run_cli("revise", task="T-01", instruction="修复")
+        self.go()
+        self.deliver("T-01")
+        self.assertNotIn("unknown", self.task()["changes"])
+        self.assertIn("第 1 轮", monitor.wait(self.root, 0)["unverified"]["T-01"])
 
     def test_edits_after_delivery_stop_review_and_acceptance(self):
         self.repo()

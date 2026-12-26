@@ -247,6 +247,9 @@ def execute(args):
             if args.state != "pending" and args.state not in task.get("times", {}):
                 batch.stamp(task, args.state)
             batch.save(root, data)
+            reason = changes.unverified(task)
+            if args.state == "accepted" and reason:
+                return dict(monitor.summary(root, data), unverified={ident: reason})
         elif command == "revise":
             batch.revise(root, data, ident, args.instruction)
         elif command == "handover":

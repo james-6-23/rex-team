@@ -74,6 +74,8 @@ def markdown(root, data, errors):
                 if item["changes"].get("outside"):
                     text = "、".join(item["changes"]["outside"])
                     problems.append(f"{ident} 第 {item['round']} 轮期间有声明范围外的改动  {text}")
+                if "unknown" in item["changes"]:
+                    problems.append(f"{ident} 第 {item['round']} 轮{outline}")
             if item.get("handover"):
                 problems.append(f"{ident} 第 {item['round']} 轮由 {item['member']} 中途交接  {item['note']}")
             if item.get("note"):

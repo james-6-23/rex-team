@@ -166,7 +166,7 @@ def schedule(directory, apply=False, timeout=0, checked=()):
             break
         time.sleep(1)
     free = pool.available(data, views)
-    return {
+    result = {
         "batch": str(root),
         "applied": apply,
         "checked_at": now().isoformat(timespec="seconds"),
@@ -184,3 +184,6 @@ def schedule(directory, apply=False, timeout=0, checked=()):
         "errors": errors,
         "next": advice(data, ready, apply, views, waiting),
     }
+    if "unverified" in collected:
+        result["unverified"] = collected["unverified"]
+    return result
