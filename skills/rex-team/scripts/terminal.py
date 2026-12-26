@@ -689,6 +689,11 @@ def observe(rex, task):
     }
 
 
+def loading(text):
+    """Whether a spinner turns anywhere, so a login or loading screen may still pass by itself."""
+    return any(SPINNER.match(s.strip()) for s in text.splitlines())
+
+
 def starting_up(data, task):
     """Whether this pane is ours and has not been given any work yet."""
     # A pool member starts up once, before its first ticket.
@@ -754,6 +759,9 @@ def probe(rex, root, data, ident, trust, show):
         result = observe(rex, task)
         if result["state"] == "blocked" and result["reason"] in ("enter", "up", "down", "y"):
             result = accept_trust(rex, root, data, task, result, trust)
+        elif result["state"] == "blocked" and starting_up(data, task) and loading(result["screen"]):
+            # Antigravity reports a login while it signs in with saved credentials.
+            result["settling"] = True
         else:
             result = clear_leftover(rex, root, data, task, result)
     except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:

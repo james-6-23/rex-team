@@ -6,11 +6,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-team/scripts"))
 import batch
 import monitor
+import rex_team
 import style
 import terminal
 
@@ -284,6 +286,64 @@ class HostTests(unittest.TestCase):
         with patch.object(self.rex, "screen", side_effect=[(self.rex.screen_text, True), ("Login", True)]):
             self.assertEqual(self.probe(), "starting")
         self.assertEqual(len(self.rex.commands), 1)
+
+    def settle(self, screens, timeout=5):
+        """Probe until ready while the CLI walks through these screens. The last one stays."""
+        self.rex = FakeRex(self.project)
+        self.create()
+        seen = []
+
+        def screen(block):
+            seen.append(block)
+            text, records = screens[min(len(seen), len(screens)) - 1]
+            self.rex.records = records
+            return text, True
+
+        args = SimpleNamespace(
+            batch=self.root, task=self.ident, timeout=timeout, no_trust=False, show=False
+        )
+        with (
+            patch.object(terminal, "Rex", return_value=self.rex),
+            patch.object(self.rex, "screen", side_effect=screen),
+            patch.object(rex_team.time, "sleep"),
+        ):
+            return rex_team.probe_until_ready(args), len(seen)
+
+    def test_startup_login_that_passes_by_itself(self):
+        # Captured from Antigravity 1.6.4, which reports a login while it signs in on its own.
+        signing_in = (
+            "      ▄▀▀▄\n ▄▀▀      ▀▀▄\n\n"
+            " Welcome to the Antigravity CLI. You are currently not signed in.\n\n"
+            " ⣽  Signing in...\n ◌ AUTH  G4 Neon (High)  ~/project \n v1.6.4 "
+        )
+        idle = [{"state": "idle"}]
+        for record in ({"state": "blocked"}, {"state": "blocked", "kind": "auth"}):
+            with self.subTest(record=record):
+                login = signing_in, [record]
+                result, looks = self.settle([login, login, login, ("❯", idle)])
+                self.assertEqual(result["state"], "ready")
+                self.assertEqual(looks, 4)
+                # One that never finishes is still handed to the user when time is up.
+                result, looks = self.settle([login], timeout=0.05)
+                self.assertEqual((result["state"], result["reason"]), ("blocked", "waiting for the user"))
+                self.assertGreater(looks, 1)
+                self.assertNotIn("settling", result)
+                # A login page that stands still needs the user, so there is nothing to wait for.
+                still = signing_in.replace("⣽  Signing in...", "Press Enter to sign in"), [record]
+                result, looks = self.settle([still, ("❯", idle)])
+                self.assertEqual((result["state"], looks), ("blocked", 1))
+        self.assertEqual([c for c in self.rex.commands if c[0].startswith("send")], [])
+
+    def test_spinner_does_not_excuse_a_dialog_after_startup(self):
+        self.create()
+        self.data["tasks"][self.ident]["round"] = 2
+        self.assertFalse(terminal.starting_up(self.data, self.task))
+        self.rex.screen_text = "⣽  Signing in..."
+        self.rex.records = [{"state": "blocked"}]
+        with patch.object(terminal, "verify_ticket"):
+            result = terminal.probe(*self.args, True, False)
+        self.assertEqual(result["state"], "blocked")
+        self.assertNotIn("settling", result)
 
     def test_captured_screens(self):
         message = "[rex-task] B-s7drj50x/T-0{}/r1 请读取并执行工单，按约定写回执 " + (

@@ -163,7 +163,9 @@ def probe_until_ready(args):
                 continue
         else:
             calm = None
-        if result["state"] != "starting" or time.monotonic() >= end:
+        # A login that is still turning its spinner gets the rest of the time to finish.
+        waiting = result.pop("settling", False) or result["state"] == "starting"
+        if not waiting or time.monotonic() >= end:
             return result
         time.sleep(min(0.5, max(0, end - time.monotonic())))
 
