@@ -11,9 +11,18 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/rex-team/scripts"))
 import batch
 import monitor
+import style
 import terminal
 
+STYLES = json.loads((Path(__file__).parent / "fixtures/styles.json").read_text(encoding="utf-8"))
 SCREENS = json.loads((Path(__file__).parent / "fixtures/screens.json").read_text(encoding="utf-8"))
+
+
+HINTS = {
+    "codex": "Ask Codex to do anything",
+    "opencode": 'Ask anything… "Fix a TODO in the codebase"',
+    "agy": "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+}
 
 
 class FakeRex:
@@ -35,6 +44,7 @@ class FakeRex:
         self.active = True
         self.exited = None
         self.paste = self.enter = True
+        self.colours = None
 
     def blocks(self):
         return self.rows.copy()
@@ -46,6 +56,9 @@ class FakeRex:
 
     def tab_size(self, block=None):
         return 167, 53
+
+    def styled(self, block):
+        return self.colours
 
     def json(self, *args):
         self.commands.append(args)
@@ -85,6 +98,9 @@ class HostTests(unittest.TestCase):
         base = patch.object(batch, "BASE", self.project / "state")
         base.start()
         self.addCleanup(base.stop)
+        still = patch.object(terminal, "STILL", 0)
+        still.start()
+        self.addCleanup(still.stop)
         self.rex = FakeRex(self.project)
         self.ident = "T-01"
         self.plan = {
@@ -160,7 +176,16 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.rex.commands[0][:5], ("split", "-s", "session:fixture", "-b", "block:host"))
         path, key = batch.verify_ticket(self.root, self.ident, self.task)
         text = path.read_text()
-        for piece in [key, "BLOCK block:new", "reply.tmp", "reply.md", "不得代替用户批准", "复现", "有证据"]:
+        for piece in [
+            key,
+            "BLOCK block:new",
+            "reply.tmp",
+            "reply.md",
+            "不得代替用户批准",
+            "登录凭据",
+            "复现",
+            "有证据",
+        ]:
             self.assertIn(piece, text)
         path.write_text("changed")
         with self.assertRaises(ValueError):
@@ -299,6 +324,123 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(text.count(old), 1)
                 result = terminal.classify(text.replace(old, new), [{"state": "idle"}], agent, True)
                 self.assertEqual(result, ("starting", "未识别空输入框"))
+
+    def look(self, agent, colours):
+        """What a member with this coloured screen is taken for."""
+        self.rex.colours, self.rex.fg["name"] = colours, agent
+        self.rex.screen_text = style.mark(colours)[0]
+        self.rex.records = [{"state": "idle"}]
+        task = {**self.task, "agent": agent}
+        task.pop("pid", None)
+        return terminal.observe(self.rex, task)["state"]
+
+    def test_colour_separates_hints_from_drafts(self):
+        """Screens of the real CLIs, each empty and with Try "pytest" typed into it."""
+        self.create()
+        for agent, screens in STYLES.items():
+            with self.subTest(agent=agent):
+                self.assertEqual(self.look(agent, screens["idle"]), "ready")
+                self.assertEqual(terminal.composer(self.rex.screen_text, agent), HINTS.get(agent, ""))
+                self.assertEqual(self.look(agent, screens["draft"]), "starting")
+                self.assertEqual(terminal.composer(self.rex.screen_text, agent), 'Try "pytest"')
+
+    def test_faint_hint_needs_no_known_wording(self):
+        self.create()
+        for agent, state in (("codex", "ready"), ("agy", "ready"), ("opencode", "starting")):
+            with self.subTest(agent=agent):
+                text = STYLES[agent]["idle"].replace(HINTS[agent], "Describe a task")
+                self.assertIn("Describe a task", text)
+                # OpenCode draws plain grey, which could be a theme's normal colour.
+                self.assertEqual(self.look(agent, text), state)
+
+    def test_known_wording_in_normal_colour_is_a_draft(self):
+        self.create()
+        for agent in ("codex", "agy", "opencode"):
+            with self.subTest(agent=agent):
+                text = STYLES[agent]["draft"].replace('Try "pytest"', HINTS[agent])
+                self.assertEqual(self.look(agent, text), "starting")
+
+    def test_cursor_on_the_first_letter_of_a_hint(self):
+        self.create()
+        rule = "─" * 20
+        box = f"{rule}\n❯\xa0{{}}\n{rule}"
+        hint = box.format('\x1b[7mT\x1b[0m\x1b[2mry "fix lint errors"\x1b[0m')
+        self.assertEqual(self.look("claude", hint), "ready")
+        self.assertEqual(self.look("claude", box.format("\x1b[7mx\x1b[0m")), "starting")
+        self.assertEqual(self.look("claude", box.format('\x1b[7mT\x1b[0mry "pytest"')), "starting")
+
+    def test_example_prompt_without_colours_needs_a_person(self):
+        self.create()
+        text = SCREENS["claude"]["idle"].replace("\n❯\n", '\n❯ Try "pytest"\n')
+        result = terminal.classify(text, [{"state": "idle"}], "claude", True)
+        self.assertEqual(result, ("starting", terminal.UNREADABLE))
+
+    def test_unreadable_colours_are_ignored(self):
+        self.assertIsNone(style.mark("a\x1b[5;5Hb"))
+        self.assertIsNone(style.mark("a\x1bXb"))
+        self.assertEqual(style.mark("a\x1b[2Cb\r\n\x1b[90mc>\x1b[39md")[1], f"a  b\n{style.FAINT}>d")
+        self.assertEqual(style.mark("\x1b[38;5;244mx\x1b[0my")[1], f"{style.GREY}y")
+        self.assertEqual(style.mark("\x1b[2;48;5;236mx\x1b[22my")[1], f"{style.FAINT}y")
+
+    def test_screen_must_stand_still_without_a_status(self):
+        self.create()
+        for second, state in (("✽ 处理中 2s\n❯", "starting"), ("✻ 处理中 1s\n❯", "ready")):
+            with (
+                self.subTest(second=second),
+                patch.object(self.rex, "screen", side_effect=[("✻ 处理中 1s\n❯", True), (second, True)]),
+            ):
+                self.assertEqual(self.probe(), state)
+        self.assertFalse(terminal.moving("⠁ a ⠈", "  a ⠂"))
+
+    def unreadable(self):
+        self.create()
+        self.rex.submit = False
+        self.rex.records = [{"state": "idle"}]
+        self.rex.screen_text = "▸"
+        return terminal.probe(*self.args, False, True)["fingerprint"]
+
+    def press(self, act):
+        real = self.rex.run
+
+        def run(*args):
+            if args[0] == "send-key":
+                self.rex.commands.append(args)
+                act()
+            else:
+                real(*args)
+
+        return patch.object(self.rex, "run", side_effect=run)
+
+    @patch("terminal.time.sleep")
+    @patch("terminal.time.monotonic", side_effect=itertools.count())
+    def test_vouched_box_is_submitted_without_reading_it(self, *_):
+        seen = self.unreadable()
+
+        def work():
+            # The ticket stays visible in the conversation.
+            self.rex.screen_text += "\n▸"
+            self.rex.records = [{"state": "working"}]
+
+        with self.press(work):
+            terminal.dispatch(*self.args, seen)
+        self.assertEqual(self.task["state"], "sent")
+        self.assertEqual([c[0] for c in self.rex.commands[1:]], ["send", "send-key"])
+
+    @patch("terminal.time.sleep")
+    @patch("terminal.time.monotonic", side_effect=itertools.count())
+    def test_vouched_box_without_signs_of_work_stays_open(self, *_):
+        seen = self.unreadable()
+        with self.press(lambda: None), self.assertRaisesRegex(ValueError, "看不出"):
+            terminal.dispatch(*self.args, seen)
+        self.assertEqual(self.task["state"], "sending")
+        with self.assertRaisesRegex(ValueError, "需重新核实"):
+            terminal.dispatch(*self.args, seen)
+        folder = batch.paths(self.root, self.ident, self.task)[0]
+        seen = terminal.probe(*self.args, False, True)["fingerprint"]
+        with self.press(lambda: (folder / "ack.json").write_text("{}")):
+            terminal.dispatch(*self.args, seen)
+        self.assertEqual(self.task["state"], "sent")
+        self.assertEqual(sum(c[0] == "send" for c in self.rex.commands), 1)
 
     def test_draft_that_resembles_a_hint_or_answer_is_kept(self):
         for draft in (

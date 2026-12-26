@@ -63,9 +63,9 @@ class PoolCase(base.Phase3):
     def pane(self, name):
         return self.rex.members[self.data()["members"][name]["block"]]
 
-    def go(self, apply=True, timeout=0):
+    def go(self, apply=True, timeout=0, checked=()):
         """Schedule once. Members then look busy, as a real CLI does."""
-        result = self.run_cli("schedule", apply=apply, timeout=timeout)
+        result = self.run_cli("schedule", apply=apply, timeout=timeout, checked=checked)
         for item in result["dispatched"]:
             self.work(item["member"])
         return result
@@ -462,7 +462,30 @@ class Delivery(PoolCase):
         self.plan["tasks"] = [{"agent": "codex", **task("T-01")}]
         self.make()
         with self.assertRaisesRegex(ValueError, "固定分工"):
-            self.run_cli("schedule", apply=False, timeout=0)
+            self.run_cli("schedule", apply=False, timeout=0, checked=None)
+
+    def test_unreadable_box_needs_the_host_to_vouch_for_that_screen(self):
+        self.apart(2)
+        for name in ("M01", "M02"):
+            self.pane(name).update(screen="▸ 新版提示", records=[{"state": "idle"}])
+        result = self.go()
+        self.assertEqual(result["dispatched"], [])
+        self.assertIn("--checked", result["next"])
+        with self.assertRaisesRegex(ValueError, "--apply"):
+            self.go(apply=False, checked=["M01=x"])
+        for wrong in ("M01", "M01=", "M09=x"):
+            with self.assertRaisesRegex(ValueError, "格式"):
+                self.go(checked=[wrong])
+        self.assertEqual(self.go(checked=["M01=stale"])["dispatched"], [])
+        with batch.locked(self.root) as (root, data):
+            seen = terminal.probe(self.rex, root, data, "M01", True, True)["fingerprint"]
+        self.assertEqual([d["member"] for d in self.go(checked=[f"M01={seen}"])["dispatched"]], ["M01"])
+        self.assertEqual(len(self.sends()), 1)
+        # Never for a member that says it is working, whatever the host claims to have seen.
+        self.pane("M02")["records"] = [{"state": "working"}]
+        with batch.locked(self.root) as (root, data):
+            seen = terminal.probe(self.rex, root, data, "M02", True, True)["fingerprint"]
+        self.assertEqual(self.go(checked=[f"M02={seen}"])["dispatched"], [])
 
     def test_trust_dialog_is_accepted_only_before_the_first_ticket(self):
         self.apart(1, members=1)

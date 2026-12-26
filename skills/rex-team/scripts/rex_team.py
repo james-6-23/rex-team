@@ -76,6 +76,9 @@ def arguments():
         if name == "schedule":
             p.add_argument("--apply", action="store_true", help="登记分配并投递，每轮最多一次")
             p.add_argument("--timeout", type=float, default=15, help="等成员收尾、回到空闲的秒数")
+            p.add_argument(
+                "--checked", action="append", help="已核实为空输入框的成员，写作 M01=画面指纹，可重复"
+            )
         if name == "archive":
             p.add_argument("--note", required=True, help="归档结论")
         if name == "launch":
@@ -195,7 +198,7 @@ def execute(args):
         result["grid"] = layout.preview(rex, data, sum(not t["reuse"] for t in batch.holders(data).values()))
         return result
     if command == "schedule":
-        return schedule.schedule(args.batch, args.apply, args.timeout)
+        return schedule.schedule(args.batch, args.apply, args.timeout, args.checked)
     if command in ("status", "wait"):
         return monitor.wait(args.batch, args.timeout if command == "wait" else 0, getattr(args, "task", None))
     if command == "probe":

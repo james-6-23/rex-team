@@ -12,6 +12,7 @@ from functools import cached_property
 from pathlib import Path
 
 import layout
+import style
 from batch import (
     AGENTS,
     holder,
@@ -101,6 +102,15 @@ class Rex:
         text = self.run("capture", "-s", self.session, "-b", block, "--trim")
         lines = text.rstrip().splitlines()
         return "\n".join(lines if alternate else lines[-60:]), alternate
+
+    def styled(self, block):
+        """The same screen with its colours."""
+        if self.area:
+            options = {"area": {"from": {"tag": "active", "x": 0, "y": 0}}, "trim": True, "format": "vt"}
+            return self.call(block, "format", json.dumps(options))["content"]
+        lines = self.run("capture", "-s", self.session, "-b", block, "--trim", "--format=vt").splitlines()
+        alternate = self.call(block, "modes").get("screen") == "alternate"
+        return "\n".join(lines if alternate else lines[-60:])
 
     def size(self, block):
         found = self.call(block, "size")
@@ -363,12 +373,21 @@ FOOTER = re.compile(
     r"(?i)^(?:[─━╰╯│\s]+|(?:enter to (?:select|confirm)|esc to cancel|"
     r"\? for shortcuts|shift\+tab to cycle).*)$"
 )
-# Hints the CLIs draw inside an empty input box.
-PLACEHOLDER = re.compile(
-    r'^(?:Ask Codex to do anything|Ask anything….*|Try ".*"|.*\(shift\+tab to cycle\))$', re.DOTALL
-)
-# Narrow panes cut the hint short, so its beginning has to do.
-HINTS = "Ask Codex to do anything", "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
+# Hints the CLIs draw inside an empty input box, for when their look alone does not settle it.
+HINTS = {
+    "claude": r'Try ".*"',
+    "codex": r"Ask Codex to do anything",
+    "opencode": r"Ask anything….*",
+    "agy": r".*\(shift\+tab to cycle\)",
+}
+# Narrow panes cut a hint short, so its beginning has to do.
+STARTS = {
+    "codex": "Ask Codex to do anything",
+    "agy": "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+}
+UNREADABLE = "未识别空输入框"
+# How long a screen has to stand still when its CLI reports no status. Spinners and timers move.
+STILL = 1.2
 RULE = re.compile(r"^\s*[─━]{10}")
 # One spinner glyph before a word, as Grok and Antigravity draw above the input box while working.
 SPINNER = re.compile(r"^[\u2801-\u28ff]\s+\w")
@@ -471,12 +490,33 @@ def composer(text, agent):
         found = lines[start:]
     content = "\n".join(s.strip() for s in found).strip()
     content = CURSOR.sub("", content, count=1).strip()
-    return "" if PLACEHOLDER.fullmatch(content) or cut_hint(content) else content
+    return content
 
 
-def cut_hint(content):
+def known_hint(content, agent):
     start = re.sub(r"\s*(?:\.{3}|…)$", "", content)
-    return len(start) >= 12 and any(h.startswith(start) for h in HINTS)
+    return bool(
+        (agent in HINTS and re.fullmatch(HINTS[agent], content, re.DOTALL))
+        or (len(start) >= 12 and STARTS.get(agent, "").startswith(start))
+    )
+
+
+def drawn_hint(rex, task, content):
+    """Whether the CLI drew this text itself. None when the look of the screen can't tell."""
+    try:
+        found = style.mark(rex.styled(task["block"]) or "")
+    except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+    if not found or squash(composer(found[0], task["agent"])) != squash(content):
+        return None
+    signs = squash(composer(found[1], task["agent"]))
+    # The cursor may cover the first character of a hint.
+    if signs.count(style.CURSOR) > 1 or not set(signs) <= {style.FAINT, style.GREY, style.CURSOR}:
+        return False
+    if style.GREY in signs:
+        # Grey may also be a theme's normal colour.
+        return known_hint(content, task["agent"])
+    return style.FAINT in signs
 
 
 def busy(text):
@@ -490,7 +530,7 @@ def squash(text):
     return "".join((text or "").split())
 
 
-def classify(text, records, agent, active):
+def classify(text, records, agent, active, hint=None):
     states_seen = {r["state"] for r in records}
     kinds = {r.get("kind") for r in records}
     if "error" in states_seen:
@@ -512,6 +552,9 @@ def classify(text, records, agent, active):
     content = composer(text, agent)
     if content and ECHO.fullmatch(squash(content)):
         return "starting", LEFTOVER
+    # Without styles, a draft can look just like Claude's example prompts.
+    if content and (hint or (hint is None and agent != "claude" and known_hint(content, agent))):
+        content = ""
     if content == "" and states_seen:
         return "ready", "空输入框"
     tail = "\n".join([s.strip() for s in text.splitlines() if s.strip()][-8:])
@@ -521,7 +564,13 @@ def classify(text, records, agent, active):
         return "ready", "空输入框"
     if action or any(DIALOG.search(s) for s in tail.splitlines()):
         return "blocked", "需人工核对当前弹窗"
-    return "starting", "未识别空输入框"
+    return "starting", UNREADABLE
+
+
+def moving(before, after):
+    """Whether anything but decorative dots changed between two looks at the screen."""
+    before, after = (re.sub("[\u2800-\u28ff]", " ", s).split() for s in (before, after))
+    return before != after
 
 
 def observe(rex, task):
@@ -532,12 +581,19 @@ def observe(rex, task):
     # Read status after the screen. Startup wrappers can exec a new program under
     # the same PID while these separate CLI queries are in flight.
     text, active = rex.screen(block)
+    content = composer(text, task["agent"])
+    hint = drawn_hint(rex, task, content) if content else None
     records = states(rex, block, fg)
+    state, reason = classify(text, records, task["agent"], active, hint)
+    if state == "ready" and not records:
+        # Nothing vouches for the empty box, and an unknown spinner looks like any other text.
+        time.sleep(STILL)
+        if moving(text, rex.screen(block)[0]):
+            state, reason = "starting", "成员忙碌"
     current = identity(rex, task)
     if not current or (current["pid"], current["name"]) != (fg["pid"], fg["name"]):
         return {"state": "starting", "reason": "前台程序正在切换，需重新检查"}
     task.setdefault("pid", fg["pid"])
-    state, reason = classify(text, records, task["agent"], active)
     fingerprint = hashlib.sha256(f"{block}\n{fg['pid']}\n{text}".encode()).hexdigest()
     return {
         "state": state,
@@ -620,11 +676,16 @@ def probe(rex, root, data, ident, trust, show):
     return result
 
 
+def vouchable(result):
+    """Whether a person may confirm that the box is empty. Never while the member is known to be busy."""
+    return result["reason"] == UNREADABLE and set(result.get("reported", [])) <= {"idle", "done"}
+
+
 def check_ready(rex, task, checked=None):
     result = observe(rex, task)
     if checked:
         require(result.get("fingerprint") == checked, "画面已变化，需重新核实")
-        if result["reason"] == "未识别空输入框" and set(result["reported"]) <= {"idle", "done"}:
+        if vouchable(result):
             return
     require(result["state"] == "ready", f"未就绪 {result['reason']}")
 
@@ -669,6 +730,25 @@ def press_enter(rex, task, message, target):
     raise ValueError("工单仍在输入框，已停在 sending，请人工核对")
 
 
+def press_enter_checked(rex, task, message, target, acknowledged):
+    """The same for a box only a person could read. Its ticket must be on screen in full.
+
+    A submitted ticket stays visible in the conversation, so ask for signs of work instead.
+    """
+
+    def waiting(result):
+        shown = re.sub("[│┃]", "", squash("\n".join(result.get("screen", "").splitlines()[-40:])))
+        calm = result["reason"] != "成员忙碌" and set(result.get("reported", [])) <= {"idle", "done"}
+        return calm and squash(message) in shown and not acknowledged.exists()
+
+    require(waiting(poll(rex, task, waiting, 5)), "画面上没有完整的工单，已停在 sending，核对后再处理")
+    for _ in range(2):
+        rex.run("send-key", *target, "enter")
+        if not waiting(poll(rex, task, lambda r: not waiting(r), 3)):
+            return
+    raise ValueError("看不出工单是否已提交，已停在 sending，请核对画面与回执，切勿重发正文")
+
+
 def dispatch(rex, root, data, ident, checked):
     task = data["tasks"][ident]
     require(task["state"] in ("prepared", "sending") and not task.get("closed"), "没有待投递工单，勿重复发送")
@@ -676,6 +756,13 @@ def dispatch(rex, root, data, ident, checked):
     require(not os.path.lexists(path.with_name("reply.md")), "回执已存在，禁止重发")
     message = ticket_message(path, key)
     target = ["-s", rex.session, "-b", task["block"]]
+
+    def submit_typed():
+        if checked:
+            press_enter_checked(rex, task, message, target, path.with_name("ack.json"))
+        else:
+            press_enter(rex, task, message, target)
+
     if task["state"] == "prepared":
         submit = rex.submit
         check_ready(rex, task, checked)
@@ -684,10 +771,12 @@ def dispatch(rex, root, data, ident, checked):
         save(root, data)
         rex.run("send", *target, *(["--submit"] if submit else []), message)
         if not submit:
-            press_enter(rex, task, message, target)
+            submit_typed()
     else:
         # An earlier attempt stopped before Enter. Finish it without retyping.
-        press_enter(rex, task, message, target)
+        if checked:
+            require(observe(rex, task).get("fingerprint") == checked, "画面已变化，需重新核实")
+        submit_typed()
     task["state"] = "sent"
     stamp(task, "sent")
     save(root, data)

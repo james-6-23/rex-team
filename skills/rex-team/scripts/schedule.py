@@ -13,11 +13,25 @@ from batch import now, require
 LOST = ("gone", "moved", "replaced")
 
 
-def view_of(data):
+def view_of(data, checked):
     """Terminal state of every member, queried without the batch lock."""
     root = batch.BASE / data["id"]
     ready = [m for m, v in data["members"].items() if v["state"] == "open" and not v.get("closed")]
-    return live.observe_all(data, root, ready) if ready else {}
+    views = live.observe_all(data, root, ready) if ready else {}
+    for name, seen in checked.items():
+        # The host looked at this very screen and found the input box empty.
+        if name in views and views[name].get("fingerprint") == seen:
+            views[name] = {"terminal": "idle"}
+    return views
+
+
+def parse_checked(items, data, apply):
+    """Turn M01=fingerprint pairs into a table."""
+    pairs = [item.partition("=") for item in items or []]
+    require(not pairs or apply, "--checked 只能与 --apply 一起使用")
+    for name, _, seen in pairs:
+        require(name in data["members"] and seen, "--checked 的格式为 成员编号=画面指纹")
+    return {name: seen for name, _, seen in pairs}
 
 
 def advice(data, ready, applied, views, waiting):
@@ -45,6 +59,12 @@ def advice(data, ready, applied, views, waiting):
         return f"被审任务已交回新版本，用 revise 让 {owed} 重新审查"
     if any(s in monitor.DELIVERED for s in states.values()):
         return "用 watch 等待回执，收到后复核并再次 schedule"
+    unread = [m for m, v in views.items() if v.get("fingerprint") and not pool.current(data, m)]
+    if unread:
+        return (
+            f"认不出 {unread} 的输入框。用 probe --show 核实是空输入框后，"
+            "加 --apply --checked 成员编号=fingerprint 放行"
+        )
     if settling(data, views, waiting):
         return "成员还在收尾，终端空闲后再次 schedule"
     if any(s in pool.UNSETTLED for s in states.values()):
@@ -86,7 +106,7 @@ def dispatch(rex, root, data, ident, checked=None):
     return result
 
 
-def deliver(directory, views, blocks):
+def deliver(directory, views, blocks, checked):
     """Assign under one lock, then type each ticket under its own, so others can work in between."""
     sent, errors = [], {}
     with batch.locked(directory) as (root, data):
@@ -101,7 +121,8 @@ def deliver(directory, views, blocks):
             if task["state"] != "prepared":
                 continue  # Another scheduler got here first.
             try:
-                dispatch(terminal.Rex(data["server"], data["session"]), root, data, ident)
+                rex = terminal.Rex(data["server"], data["session"])
+                dispatch(rex, root, data, ident, checked.pop(task["member"], None))
                 sent.append({"task": ident, "member": task["member"], "round": task["round"]})
             except live.FAILURES as exc:
                 errors[ident] = str(exc)
@@ -121,19 +142,21 @@ def settling(data, views, waiting):
     )
 
 
-def schedule(directory, apply=False, timeout=0):
+def schedule(directory, apply=False, timeout=0, checked=()):
     require(0 <= timeout < float("inf"), "等待秒数必须是有限非负数")
     end = time.monotonic() + timeout
-    sent, released = [], []
+    sent, released, vouched = [], [], None
     while True:
         data, collected = monitor.scan(directory)
         root = batch.locate(directory)
         require("members" in data, "该批次按固定分工创建，没有成员池")
         require(not apply or not data.get("archived"), "批次已归档")
-        views, errors = view_of(data), dict(collected["errors"])
+        if vouched is None:
+            vouched = parse_checked(checked, data, apply)
+        views, errors = view_of(data, vouched), dict(collected["errors"])
         if apply:
             blocks = {m: v.get("block") for m, v in data["members"].items()}
-            done, back, failed = deliver(directory, views, blocks)
+            done, back, failed = deliver(directory, views, blocks, vouched)
             sent += done
             released += back
             errors.update(failed)

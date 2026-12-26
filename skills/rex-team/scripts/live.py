@@ -68,6 +68,8 @@ def observe(rex, root, ident, task):
         view["detail"] = "目录信任弹窗"
     elif name in ("waiting", "unknown"):
         view["detail"] = result["reason"]
+    if terminal.vouchable(result):
+        view["fingerprint"] = result["fingerprint"]
     if task["state"] == "sending":
         folder, key = batch.paths(root, ident, task)
         message = terminal.ticket_message(folder / "task.md", key)
