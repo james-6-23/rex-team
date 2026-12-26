@@ -1,6 +1,6 @@
 # Dispatch and acceptance
 
-First list dependencies, owners, write scopes and how each task will be accepted. Write goals and criteria that can be followed as they stand. With a vague ticket, members widen the scope themselves. Run work that can be accepted separately in parallel. Let one person settle shared interfaces first, and name a single writer each for lock files, migrations, generated files and the final integration. Share one working tree by default. If isolation is needed, use an authorised separate worktree by the rules of the repository, and check its baseline and how the results are merged. Never stash, reset, clean, switch branches, rebase, commit, push or clean up someone else's changes without permission.
+First list dependencies, owners, write scopes and how each task will be accepted. Write goals and criteria that can be followed as they stand. With a vague ticket, members widen the scope themselves. Run work that can be accepted separately in parallel. Let one person settle shared interfaces first, and name a single writer each for lock files, migrations, generated files and the final integration. Share one working tree by default. When a shared tree would get in the way, the host may choose worktree mode, see below. Never stash, reset, clean, switch branches, rebase, commit, push or clean up someone else's changes without permission.
 
 ## Example ticket
 
@@ -40,6 +40,30 @@ For example, Claude settles the interface, both write one half and review each o
 - When a member leaves with a ticket out, the files it may write are frozen. Make sure it has really stopped, then use handover to pass the task to a replacement. Replacements come only from eligible_members. If nobody fits, ask the user, and do not widen the list yourself. The old round and whatever was left behind go into the new ticket. A late reply to the old round does not count as delivery.
 - Accepting every task does not make the whole batch usable. The host runs one integration check itself against the goal of the batch and records the result with integrate. If it fails, name the affected tasks, have them fixed and reviewed, then integrate again.
 
+## Worktree mode
+
+Every member works in its own copy of the project, a git worktree, and the host merges what it accepts. Whether to use it is the host's decision. Do not add a question for it. When you repeat the arrangement before starting, say in one sentence that you use it and why. If the user asked for it or against it, follow that.
+
+Use it when at least one of these holds:
+
+- Two or more tasks have to change the same files and waiting for each other would cost much time.
+- Two members each build a version of the same thing and only one is kept.
+- The user keeps editing the project meanwhile, or half-finished changes of one member would break the checks of another.
+
+Keep the shared tree when tasks split cleanly by file, when they mostly depend on each other, for reviews without changes and for small jobs. Also keep it when the checks need files git ignores, such as installed dependencies, local configuration or a database, because copies do not have them. Do not copy credentials into a worktree to get around this. It needs a member pool, a git repository with at least one commit, git 2.40 or newer and a project on this machine.
+
+What changes compared with the shared tree:
+
+- Copies start from the project as it is, uncommitted and untracked files included. No branch is created, and nothing is committed to a branch of the user.
+- Overlapping writes no longer queue. overlaps in the output of create lists tasks that write the same files, which is where merging may conflict. Settle shared interfaces first here too.
+- A delivery is saved the moment the reply is collected. Later edits in the copy do not count. A reviewer finds the delivered version in its own copy.
+- Accepting does not bring the work into the project. Run merge for each accepted task that is not a review, in the order later work needs it. Dependent tasks wait for the merge.
+- merge leaves uncommitted changes in the project and does not touch the index. On a conflict it changes nothing and names the files. Then revise the task, and its author redoes the change on the current project. This is not counted as an extra round, and the review has to be repeated. If the two sides want different things, ask the user instead.
+- merge takes everything the task changed, also outside its declared scope. Look at outside_scope before accepting.
+- To keep one of two versions, accept and merge one and mark the other dropped.
+- Run the integration check in the project itself, after everything is merged.
+- When all is delivered and the panes are closed, run clean. It removes the copies and saves work that was never merged as patches in the batch folder. Tell the user about any patches.
+
 ## Task states
 
 | State | When to record it | Next step |
@@ -47,7 +71,7 @@ For example, Claude settles the interface, both write one half and review each o
 | sent | The ticket was submitted | Look at the screen or program_status |
 | received | The member is seen working on this ticket | Wait for the reply |
 | review | A done reply with a matching identity arrived | Review it |
-| accepted | The review passed | Finished |
+| accepted | The review passed | Finished. In worktree mode merge it |
 | failed | The reply says failed, or was rejected | Open a new round and send it, or let the user decide |
 | blocked | The reply says blocked | Open a new round once what was missing is there |
 | dropped | The user agreed not to do it | Finished, but does not satisfy anything downstream |

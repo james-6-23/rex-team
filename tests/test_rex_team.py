@@ -299,9 +299,7 @@ class HostTests(unittest.TestCase):
             self.rex.records = records
             return text, True
 
-        args = SimpleNamespace(
-            batch=self.root, task=self.ident, timeout=timeout, no_trust=False, show=False
-        )
+        args = SimpleNamespace(batch=self.root, task=self.ident, timeout=timeout, no_trust=False, show=False)
         with (
             patch.object(terminal, "Rex", return_value=self.rex),
             patch.object(self.rex, "screen", side_effect=screen),

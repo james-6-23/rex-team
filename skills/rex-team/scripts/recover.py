@@ -12,6 +12,7 @@ import live
 import monitor
 import pool
 import terminal
+import trees
 from batch import read_file, require
 
 OPEN = ("planned", "launching", "binding", "prepared", *monitor.DELIVERED, "review", "failed", "blocked")
@@ -178,6 +179,10 @@ def plan_task(root, data, ident, view, panes):
     if task.get("note"):
         evidence.append(f"note {task['note']}")
 
+    if trees.unmerged(data, ident):
+        if task.get("conflict"):
+            return answer("decide", "Accepted, but it conflicts with the project. Usually revise it")
+        return answer("merge", "Accepted, but not in the project yet", "merge")
     if state == "accepted":
         return answer("skip", "Accepted and the reply is unchanged, skip it")
     if state == "dropped":

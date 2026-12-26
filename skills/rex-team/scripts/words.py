@@ -59,6 +59,8 @@ ZH = {
     "round table": "圆桌",
     "dispatch": "派活",
     "Team chosen by": "分工来源",
+    "Workspace": "工作区",
+    "one git worktree per member": "每名成员一个 git worktree",
     "Project": "项目",
     "Created": "创建时间",
     "Deadline": "截止条件",
@@ -88,6 +90,8 @@ ZH = {
     "Follow-up": "追问",
     "Conclusion": "结论",
     "Changes": "改动",
+    "Merged": "已合入",
+    "Could not be merged": "未能合入，冲突文件",
     "In the scope of {task}, author unknown": "落在 {task} 的范围内，无法确定作者",
     "Host's note": "主持人记录",
     "Ticket": "工单",
@@ -112,7 +116,9 @@ ZH = {
     "Round {round}: {reason}. Edits out of scope or after delivery cannot be detected, check by hand": (
         "第 {round} 轮{reason}。无法自动发现越界和交付后的改动，请人工核对"
     ),
+    "accepted, but not merged into the project": "已验收，尚未合入项目",
     # Why a task waits
+    "waiting for {task} to be merged": "等待 {task} 合入项目",
     "waiting for {task} to be accepted, now {state}": "等待 {task} 验收，当前{state}",
     "waiting for {task} to deliver work to review, now {state}": "等待 {task} 交回待审改动，当前{state}",
     "conflicts with {task}, {reason}": "与 {task} 冲突，{reason}",

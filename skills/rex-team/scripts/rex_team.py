@@ -20,6 +20,7 @@ import recover
 import report
 import schedule
 import terminal
+import trees
 from batch import require
 
 SETTLE = 2
@@ -45,6 +46,8 @@ def arguments():
         ("watch", "wait for replies, returning early when a member is stuck or gone"),
         ("handover", "give an unfinished task to a replacement once its member is known to have stopped"),
         ("integrate", "record the host's own check of the whole batch"),
+        ("merge", "bring an accepted task from its worktree into the project, uncommitted"),
+        ("clean", "remove the worktrees of a finished batch, keeping unmerged work as patches"),
         ("mark", "record that a ticket was taken on, is overdue, or how it was judged"),
         ("revise", "write the ticket of the next round, keeping earlier ones"),
         ("close", "close a pane that is confirmed to be free after delivery"),
@@ -65,7 +68,7 @@ def arguments():
             )
         else:
             p.add_argument("batch", type=Path)
-            if name not in ("status", "resume", "report", "archive", "schedule"):
+            if name not in ("status", "resume", "report", "archive", "schedule", "clean"):
                 p.add_argument(
                     "task", nargs={"wait": "*", "watch": "*", "integrate": "*", "adopt": "?"}.get(name)
                 )
@@ -227,11 +230,14 @@ def execute(args):
         for task in batch.holders(data).values():
             if task["reuse"]:
                 rex.target(task["reuse"])
+        require(not (args.server and data.get("worktrees")), "worktrees only work on this machine")
         root = batch.create(data)
+        if data.get("worktrees"):
+            trees.setup(root, data)
         result = monitor.summary(root, data)
         if "members" in data:
             result.update(members=list(data["members"]), max_parallel=data["max_parallel"])
-            result["serial"] = pool.serial_pairs(data)
+            result["overlaps" if data.get("worktrees") else "serial"] = pool.serial_pairs(data)
         result["grid"] = layout.preview(rex, data, sum(not t["reuse"] for t in batch.holders(data).values()))
         return result
     if command == "schedule":
@@ -246,6 +252,9 @@ def execute(args):
                 "members" in data and not data.get("archived"), "only for a pool batch that is not archived"
             )
             return pool.integrate(root, data, args.result, args.note, args.task)
+        if command == "clean":
+            rex = terminal.Rex(data["server"], data["session"])
+            return trees.clean(root, data, {b["block_id"] for b in rex.everywhere()})
         ident = args.task
         require(
             command == "close" or not data.get("archived"),
@@ -296,6 +305,8 @@ def execute(args):
             reason = changes.unverified(task)
             if args.state == "accepted" and reason:
                 return dict(monitor.summary(root, data), unverified={ident: reason})
+        elif command == "merge":
+            return trees.merge(root, data, ident)
         elif command == "revise":
             batch.revise(root, data, ident, args.instruction)
         elif command == "handover":
@@ -318,7 +329,7 @@ def execute(args):
 
 
 if __name__ == "__main__":
-    os.umask(0o077)
+    trees.UMASK = os.umask(0o077)
     options = arguments()
     try:
         output = execute(options)
@@ -331,6 +342,7 @@ if __name__ == "__main__":
     if (
         (options.command == "wait" and output["pending"])
         or (options.command == "watch" and output["reason"] not in ("receipt", "complete"))
+        or (options.command == "merge" and "conflicts" in output)
         or (options.command == "probe" and output["state"] != "ready")
     ):
         sys.exit(1)

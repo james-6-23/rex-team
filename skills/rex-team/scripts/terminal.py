@@ -13,6 +13,7 @@ from pathlib import Path
 
 import layout
 import style
+import trees
 from batch import (
     AGENTS,
     holder,
@@ -25,6 +26,7 @@ from batch import (
     stamp,
     verify_ticket,
     when,
+    workplace,
 )
 
 
@@ -144,7 +146,9 @@ class Rex:
 
     def pane_size(self, block):
         """The size a pane has once its tab is on show."""
-        share = next((n["rect"] for active, n in self.shares() if n["block_id"] == block and not active), None)
+        share = next(
+            (n["rect"] for active, n in self.shares() if n["block_id"] == block and not active), None
+        )
         if not share:
             return self.size(block)
         width, height = self.tab_size(block)
@@ -259,6 +263,8 @@ def launch(rex, root, data, ident, cli_args, interactive):
             not any(b.get("label") == label for b in existing.values()),
             "a pane with this name already exists",
         )
+        if task.get("tree"):
+            trees.ensure(root, data, ident)
         anchor = None
         if data["layout"] == "here":
             anchor = data["host"]
@@ -273,7 +279,7 @@ def launch(rex, root, data, ident, cli_args, interactive):
             args += layout.split(rex, data, task, mates, existing, anchor)
         if interactive:
             args.append("--interactive")
-        args += ["--focus=false", "--cwd", task["project"], "--label", label, "--json", "--", task["agent"]]
+        args += ["--focus=false", "--cwd", workplace(task), "--label", label, "--json", "--", task["agent"]]
         if task["agent"] in ("codex", "agy"):
             # Later rounds, and later tasks of a pool member, stay inside this one folder.
             args += ["--add-dir", str(root / "members" / ident if "members" in data else root / ident)]
@@ -429,7 +435,7 @@ def identity(rex, task):
     if not fg or not matches(fg, task["agent"]):
         require("pid" not in task, "another process is in the foreground", "replaced")
         return None
-    here = fg.get("cwd") and Path(fg["cwd"]).resolve() == Path(task["project"])
+    here = fg.get("cwd") and Path(fg["cwd"]).resolve() == Path(workplace(task))
     require(here, "the member is in another folder", "replaced")
     require(fg["pid"] == task.get("pid", fg["pid"]), "the member's process was replaced", "replaced")
     return fg

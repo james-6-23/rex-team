@@ -8,6 +8,7 @@ import live
 import monitor
 import pool
 import terminal
+import trees
 from batch import now, require
 
 LOST = ("gone", "moved", "replaced")
@@ -48,6 +49,12 @@ def advice(data, ready, applied, views, waiting):
         return f"Members show a dialog. Handle each with probe first {stuck}, then run schedule again"
     if ready and not applied:
         return "Check the list, then add --apply to send"
+    merging = [i for i in states if trees.unmerged(data, i)]
+    stuck = [i for i in merging if data["tasks"][i].get("conflict")]
+    if stuck:
+        return f"These conflict with the project. Use revise to have them redone on the current files {stuck}"
+    if merging:
+        return f"Accepted, but not in the project yet. Run merge for each {merging}"
     if all(s in pool.SETTLED for s in states.values()):
         last = pool.integration(data)
         if not last or not last["current"]:

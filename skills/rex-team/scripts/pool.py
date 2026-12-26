@@ -5,6 +5,7 @@ import os
 import batch
 import changes
 import monitor
+import trees
 from batch import MEMBER_ID, PANE_FIELDS, TASK_ID, now, one_line, require
 from changes import within
 from words import LABELS, say
@@ -53,6 +54,13 @@ def prepare(plan, project, host):
     limit = plan.get("max_parallel", len(members))
     require(type(limit) is int and limit > 0, "max_parallel must be a positive integer")
     data.update(tasks=items, members=members, max_parallel=min(limit, len(members)))
+    if plan.get("worktrees"):
+        require(plan["worktrees"] is True, "worktrees must be true or left out")
+        require(not any(m["reuse"] for m in members.values()), "a reused pane cannot move to a worktree")
+        places = {i["project"] for i in [*members.values(), *items.values()]}
+        require(places == {data["project"]}, "in worktree mode leave project out of members and tasks")
+        trees.check(data["project"])
+        data["worktrees"] = True
     check(data)
     return data
 
@@ -186,6 +194,7 @@ def before(data, ident):
 def serial_pairs(data):
     """Independent pairs that still can't run together, so the host can narrow a scope before starting."""
     names = list(data["tasks"])
+    apart = data.get("worktrees")
     earlier = {n: before(data, n) for n in names}
     found = []
     for i, a in enumerate(names):
@@ -193,7 +202,9 @@ def serial_pairs(data):
             if a in earlier[b] or b in earlier[a]:
                 continue
             first, second = data["tasks"][a], data["tasks"][b]
-            reason = conflict(first, second)
+            clash = apart and overlap(scope(first, "writes"), scope(second, "writes"))
+            # Copies let them run together, but the second one to be merged may conflict.
+            reason = clash and f"both write {clash}" if apart else conflict(first, second)
             if reason:
                 vague = [n for n in (a, b) if None in (data["tasks"][n]["reads"], data["tasks"][n]["writes"])]
                 found.append({"tasks": [a, b], "reason": reason, "undeclared": vague})
@@ -213,6 +224,8 @@ def blockers(data, ident, lang="en"):
         if tasks[name]["state"] != "accepted":
             text = say(lang, "waiting for {task} to be accepted, now {state}", task=name, state=shown(name))
             found.append(("dependency", text))
+        elif trees.unmerged(data, name):
+            found.append(("dependency", say(lang, "waiting for {task} to be merged", task=name)))
     target = task.get("review_of")
     if target and tasks[target]["state"] != "review":
         text = say(
@@ -224,6 +237,8 @@ def blockers(data, ident, lang="en"):
         found.append(("dependency", text))
     if found:
         return found  # Conflicts only matter once the inputs exist.
+    if data.get("worktrees"):
+        return found  # Everyone has a copy, so nobody writes over anyone.
     for name, other in tasks.items():
         # Rework that hasn't gone out yet still owns the files it is about to repair.
         queued = other["state"] == "planned" and other["history"] and ident not in before(data, name)
@@ -334,6 +349,13 @@ def context(root, data, ident):
         f"Declared writes: {show('writes')}. Declared inputs: {show('reads')}. "
         "Do not write any other project file."
     )
+    if data.get("worktrees"):
+        lines.append(
+            f"You work in your own copy of the project, a git worktree. Paths above are relative to it. "
+            f"Do not write to the original at {data['project']}. Do not commit or switch branches here, "
+            "the host saves your files as they are when you reply and merges them once accepted. "
+            "Files git ignores, such as installed dependencies, are not in this copy."
+        )
     for name in task["depends_on"]:
         reply = batch.round_dir(root, name, data["tasks"][name]) / "reply.md"
         lines.append(f"Prerequisite {name} is accepted. You may read its reply, read only: {reply}")
@@ -347,8 +369,23 @@ def context(root, data, ident):
             "Review read only. For every issue give the trigger, file and line, impact and how to "
             "reproduce it. Finding defects still counts as done."
         )
+        if data.get("worktrees"):
+            lines.append(
+                "Your copy already shows the delivered version. To see only what it changed, run "
+                f"git diff {target['base']} {target['snap']}"
+            )
     if task["history"]:
         last = task["history"][-1]
+        # Still owed when somebody else has to finish the round that was meant to resolve it.
+        clash = next((r for r in reversed(task["history"]) if r["state"] != "handed_over"), {})
+        if clash.get("conflict"):
+            lines.append(
+                "The project moved on, and an accepted change no longer fitted. Your copy starts from the "
+                "newer project without that change. Bring it back in a way that keeps both sides. "
+                "It is shown by "
+                f"git diff {clash['base']} {clash['snap']}. "
+                f"Files in conflict: {', '.join(clash['conflict']['files'])}"
+            )
         folder = batch.round_dir(root, ident, last)
         if last["state"] == "handed_over":
             lines.append(
@@ -370,6 +407,8 @@ def allocate(root, data, ident, name):
     versions = {i: version(root, i, data["tasks"][i]) for i in links_to}
     task.update({k: member[k] for k in PANE_FIELDS if k in member}, member=name, upstream=versions)
     task.pop("pinned", None)
+    if data.get("worktrees"):
+        trees.prepare(root, data, ident, name)
     if task.get("review_of"):
         task["reviewed"] = {"task": task["review_of"], **versions[task["review_of"]]}
     batch.render(root, data, ident, context(root, data, ident))
@@ -404,7 +443,7 @@ def release(root, data, ident):
     )
     if task["history"] and not task.get("review_of"):
         task["pinned"] = task["member"]
-    for field in ("member", "upstream", "reviewed", "ticket", *PANE_FIELDS):
+    for field in ("member", "upstream", "reviewed", "ticket", "base", *PANE_FIELDS):
         task.pop(field, None)
     task["state"] = "planned"
     batch.save(root, data)
@@ -427,6 +466,7 @@ def transfer(root, data, ident, note, to):
             "only a task that was sent and not delivered can be handed over",
         )
         changes.finish(root, data, ident)
+        trees.deliver(root, data, ident)
         folder = batch.round_dir(root, ident, task)
         left = [n for n in ("ack.json", "progress.json", "reply.tmp") if os.path.lexists(folder / n)]
         past = {k: task.pop(k) for k in batch.ROUND_FIELDS if k in task}
@@ -468,6 +508,8 @@ def integrate(root, data, result, note, affected):
     note = one_line(note)
     open_tasks = [i for i, t in data["tasks"].items() if t["state"] not in SETTLED]
     require(not open_tasks, f"some tasks are not accepted yet {open_tasks}")
+    waiting = [i for i in data["tasks"] if trees.unmerged(data, i)]
+    require(not waiting, f"accepted work is not merged yet {waiting}")
     unknown = [i for i in affected if data["tasks"].get(i, {}).get("state") != "accepted"]
     require(not unknown, f"affected tasks must be accepted ones {unknown}")
     require(

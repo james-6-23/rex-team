@@ -125,6 +125,16 @@ Use rex-team to have Claude define the API and write the backend, Codex write th
 
 The host first checks for circular dependencies and conflicting writes, then sends the tickets in order. A member that finishes one task takes the next, and tasks that write the same files wait for each other. A change with a planned review cannot be accepted before the review passes, and is reviewed again after rework, unless you agree to drop the review. It is recorded which files each round changed and whether that went beyond the agreed scope, except for files ignored by `.gitignore`. When someone leaves midway, the host makes sure it has really stopped and then picks a replacement among the members you agreed to. At the end the host runs one check of the whole, and only when that passes is it done. To find out why a task has not started, just ask.
 
+### When members need the same files
+
+Members normally share your working folder, and tasks that write the same files wait for each other. When that gets in the way, for example because two members must change the same files, build competing versions, or you keep editing meanwhile, the host can give each member its own git worktree. It decides that itself and tells you why. You can also ask for it or rule it out:
+
+```text
+Use rex-team to have Claude and Codex each build their own version in a separate worktree, then keep the better one
+```
+
+The copies start from your files as they are, uncommitted changes included. Accepted work is merged back as uncommitted changes, and your branches, commits and staged files are left alone. If something conflicts, nothing is changed and the author redoes it on the current files. Files git ignores, such as `node_modules`, are not in the copies. This needs git 2.40 or newer.
+
 ### Where the members' terminals go
 
 When new terminals are needed and you have not said where, there are three choices. Just saying "new tab" or "split" works too and means the first and the third.
@@ -198,6 +208,7 @@ skills/rex-team/
 │   ├── report.py         report and archive
 │   ├── words.py          wording of the report in English and Chinese
 │   ├── pool.py           dependencies, write conflicts and assignment
+│   ├── trees.py          worktree mode: copies, merging and cleaning up
 │   ├── schedule.py       sends the tickets of a member pool
 │   └── changes.py        what each round changed
 └── references/

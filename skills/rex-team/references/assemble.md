@@ -77,5 +77,5 @@ Without any usable tool, do not list the multiple-choice questions as text. Prop
 - If a named CLI does not exist or cannot log in, explain, offer one alternative and wait for consent. Do not replace it silently.
 - Cancelling, timing out or not answering is not consent. Do not start members, and do not keep raising the same question.
 - Some tools let the user skip single questions. Skipping the members counts as no answer. If the members were chosen but way of working or placement was skipped, use the recommended option and mention it when repeating the arrangement.
-- After the answer, repeat members, jobs and placement in one sentence and start right away without asking again.
+- After the answer, repeat members, jobs and placement in one sentence and start right away without asking again. If you chose worktree mode, add that and the reason.
 - Record the team, the jobs, the placement and who decided them (named or chosen by the user) in the batch plan. Sum up each member's job as its role, which becomes the pane title, so that the user can see at a glance who is responsible for what. Later rounds of the batch keep this. Ask again only when changing or adding members.

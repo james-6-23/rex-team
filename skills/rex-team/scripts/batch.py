@@ -19,9 +19,11 @@ AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
 ROUND_FIELDS = (
     *("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress"),
     *("member", "upstream", "reviewed", "changes", "handover", "length"),
+    # Worktree mode: where a round started, what it delivered and what became of that.
+    *("base", "snap", "merged", "conflict"),
 )
 # A pool task borrows these from its member for one round.
-PANE_FIELDS = ("agent", "block", "window", "created", "label", "pid", "closed")
+PANE_FIELDS = ("agent", "block", "window", "created", "label", "pid", "closed", "tree")
 MEMBER_ID = re.compile(r"M\d{2,}")
 TASK_ID = re.compile(r"(?:T-\d{2,}|D-01/M\d{2,})")
 LANGUAGE = re.compile(r"[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*")
@@ -123,6 +125,11 @@ def holder(data, ident):
     found = data.get("members", {}).get(ident) or data["tasks"].get(ident)
     require(found, f"the batch has no {ident}")
     return found
+
+
+def workplace(item):
+    """The folder a member really works in. Every declared path stays relative to the project."""
+    return item.get("tree") or item["project"]
 
 
 def task_dir(root, ident, item):
@@ -338,6 +345,7 @@ def render(root, data, ident, extra=""):
     rules = rules.split("\n## ", 1)[0].strip()
     values = {
         **task,
+        "project": workplace(task),
         "session": data["session"],
         "batch_goal": data["goal"],
         "inputs": data["inputs"],
@@ -389,17 +397,21 @@ def revise(root, data, ident, instruction):
         and last["versions"].get(ident) == task["round"]
         and ident in last["affected"]
     )
+    reopened = reopened or (task["state"] == "accepted" and "conflict" in task)
     require(
         (task["state"] in ("failed", "blocked", "review") or outdated or reopened) and "receipt" in task,
-        "only these can get a new round: a task with a reply that is in review, failed or blocked, a review "
-        "whose target has a newer version, or a task named by a failed integration",
+        "only these can get a new round: a task with a reply that is in review, failed or blocked, a "
+        "review whose target has a newer version, a task named by a failed integration, "
+        "or one that could not be merged",
     )
     if data["mode"] == "discussion":
         require(task["round"] < 2, "a round table allows one follow-up at most")
         task["limit"] = 200
     elif task["state"] != "blocked" and not outdated:
         free = ("blocked", "handed_over", *(["accepted"] if target else []))
-        require(sum(r["state"] not in free for r in task["history"]) < 2, "already had two extra rounds")
+        # Redoing work on a newer project is not a second try at the same thing.
+        tried = [r for r in task["history"] if r["state"] not in free and "conflict" not in r]
+        require(len(tried) < 2 or "conflict" in task, "already had two extra rounds")
     instruction = one_line(instruction)
     past = {k: task.pop(k) for k in ROUND_FIELDS if k in task}
     task["history"].append(past)

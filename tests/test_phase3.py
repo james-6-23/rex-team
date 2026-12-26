@@ -57,7 +57,7 @@ class TeamRex(base.FakeRex):
             "creator_name": "com.superlogical.terminal",
         }
         self.members[block] = {
-            "fg": {**self.fg, "pid": 100 + n},
+            "fg": {**self.fg, "pid": 100 + n, "cwd": args[args.index("--cwd") + 1]},
             "screen": "❯",
             "records": [],
             "exit": None,

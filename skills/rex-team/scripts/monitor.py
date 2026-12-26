@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import changes
+import trees
 from batch import locked, now, one_line, read_file, require, round_dir, save, stamp, verify_ticket, when
 from words import say
 
@@ -134,6 +135,8 @@ def receive(root, data, ident):
     ignored = collect(root, ident, task)
     if waiting and "receipt" in task and task.get("member"):
         changes.finish(root, data, ident)
+    if "receipt" in task:
+        trees.deliver(root, data, ident)
     for item in task["history"]:
         late = round_dir(root, ident, item) / "reply.md"
         if item["state"] == "handed_over" and os.path.lexists(late):

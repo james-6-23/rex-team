@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import batch
-from batch import require, when
+from batch import require, when, workplace
 from words import say
 
 LIMIT = 20000
@@ -144,7 +144,7 @@ def begin(root, ident, task):
     path = record_path(root, ident, task, "before")
     try:
         batch.private_mkdir(root, path.parent)
-        batch.atomic_write(path, json.dumps(fingerprint(task["project"]), ensure_ascii=True))
+        batch.atomic_write(path, json.dumps(fingerprint(workplace(task)), ensure_ascii=True))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         path.unlink(missing_ok=True)
         task["changes"] = {"unknown": f"no baseline from before the ticket went out, {exc}"}
@@ -166,12 +166,17 @@ def finish(root, data, ident):
         return
     try:
         before = json.loads(batch.read_file(record_path(root, ident, task, "before"))[0])
-        found = compare(before, fingerprint(task["project"]), task["project"])
+        place = workplace(task)
+        found = compare(before, fingerprint(place), place)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         task["changes"] = {"unknown": f"could not check what changed, {exc}"}
         return
+    # Records name files by their place in the project, wherever the member really worked.
+    found = {os.path.join(task["project"], os.path.relpath(p, place)): k for p, k in found.items()}
     since = when(task["times"]["sending"])
     others = {i: t for i, t in data["tasks"].items() if i != ident and overlapped(t, since)}
+    if task.get("tree"):
+        others = {}  # Nobody else writes in this member's copy.
     mine, shared, outside, owners = {}, {}, {}, {}
     for path, kind in found.items():
         theirs = [i for i, t in others.items() if any(within(path, w) for w in t["writes"] or [])]
@@ -192,7 +197,7 @@ def finish(root, data, ident):
         "changed": mine,
         "outside": outside,
         "other_members": shared,
-        "delivered": {p: digest(p) for p in delivered},
+        "delivered": {} if task.get("tree") else {p: digest(p) for p in delivered},
     }
     path = record_path(root, ident, task, "changes")
     batch.atomic_write(path, json.dumps(record, ensure_ascii=True, indent=2) + "\n")
@@ -212,7 +217,7 @@ def load(root, ident, item):
 
 
 def drift(root, ident, task):
-    """Delivered files that no longer match what was handed in."""
+    """Delivered files that no longer match what was handed in. In worktree mode a saved version is used."""
     found = load(root, ident, task).get("delivered", {})
     return [show(p, task["project"]) for p, seen in found.items() if digest(p) != seen]
 

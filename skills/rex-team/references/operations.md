@@ -81,6 +81,17 @@ launch and probe each member once. After that schedule sends the tickets. Withou
 
 The loop is watch, review, mark, then schedule --apply again. Follow the next that is returned. released lists tickets that were assigned, never sent and taken back. For a ticket stuck at sending see "Interruptions and problems". schedule does not send it again. mark and revise take task IDs. launch, probe, adopt and close take member IDs. A member can be closed only when all its tasks are accepted or dropped.
 
+### Worktrees
+
+To give every member its own copy, add `"worktrees": true` next to max_parallel. When to do that is described under "Worktree mode" in [Dispatch](dispatch.md). reads and writes stay relative to the project. Leave out project and reuse. create then returns overlaps instead of serial. launch makes the copy under trees in the batch folder, so CLIs may show a trust dialog for a folder they have not seen before.
+
+```sh
+python3 "$RT" merge "$B" T-02
+python3 "$RT" clean "$B"
+```
+
+merge brings one accepted task into the project as uncommitted changes. Exit code 1 with conflicts means that nothing was changed, so revise the task. If it fails because a file was saved in the meantime, run it again. If it fails because a file already exists that git ignores, ask the user what to do with that file. clean works once all tasks are settled and merged and the panes are closed, also after archiving. It removes the copies and the private refs under refs/rex-team, and lists under patches what was never merged. Files git ignores inside the copies are deleted with them. Never remove a worktree of a batch by hand while it is running.
+
 ### Handing over to a replacement
 
 ```sh
@@ -184,6 +195,7 @@ list filters by project path and machine. Add -S for a remote host. If unfinishe
 | wait / retry | Handle it once the connection is back or the member before it has started / run resume again |
 | inspect | Something is ambiguous, or an identity or file is wrong. Leave everything as it is and let the user decide |
 | handover | The member left without a reply. Check what it left behind, then handover |
+| merge | Accepted in worktree mode, but not in the project yet. Run merge |
 | skip | Accepted, dropped or closed. Do not send again |
 | schedule / keep | schedule carries on with the pool / the member is still there, do not launch again |
 

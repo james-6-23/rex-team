@@ -5,6 +5,7 @@ import changes
 import live
 import monitor
 import pool
+import trees
 from batch import holders, now, one_line, read_file, require, round_dir
 from words import LABELS, say
 
@@ -74,7 +75,9 @@ def markdown(root, data, errors):
                 outline = changes.outline(root, ident, item, task["project"], lang)
                 body.append(f"  - {t('Changes')}  {outline}")
                 for other, files in item["changes"].get("others", {}).items():
-                    body.append(f"  - {t('In the scope of {task}, author unknown', task=other)}  {names(files)}")
+                    body.append(
+                        f"  - {t('In the scope of {task}, author unknown', task=other)}  {names(files)}"
+                    )
                 if item["changes"].get("outside"):
                     problems.append(
                         t(
@@ -88,6 +91,10 @@ def markdown(root, data, errors):
                     problem(outline)
             if monitor.oversize(item):
                 problem(monitor.oversize(item, lang))
+            if item.get("merged"):
+                body.append(f"  - {t('Merged')}  {item['merged']['at']}")
+            if item.get("conflict"):
+                body.append(f"  - {t('Could not be merged')}  {names(item['conflict']['files'])}")
             if item.get("handover"):
                 problem(t("handed over midway by {member}, {note}", member=item["member"], note=item["note"]))
             if item.get("note"):
@@ -100,6 +107,8 @@ def markdown(root, data, errors):
             body.append(f"  - {t('Time taken')}  {duration(live.elapsed(item), lang)}")
             if broken:
                 problem(broken)
+        if trees.unmerged(data, ident):
+            gaps.append("  ".join([ident, t("accepted, but not merged into the project")]))
         if task["state"] != "accepted":
             waits = "members" in data and task["state"] == "planned"
             reasons = [m for _, m in pool.blockers(data, ident, lang)] if waits else []
@@ -137,6 +146,7 @@ def markdown(root, data, errors):
         "",
         f"- {t('Progress')}  {progress}",
         f"- {t('Mode')}  {t('round table') if data['mode'] == 'discussion' else t('dispatch')}",
+        *([f"- {t('Workspace')}  {t('one git worktree per member')}"] if data.get("worktrees") else []),
         f"- {t('Team chosen by')}  {data['source']}",
         f"- {t('Project')}  `{data['project']}`",
         f"- {t('Created')}  {data.get('created_at') or t('unknown')}",

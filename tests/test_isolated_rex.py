@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 CLI = Path(__file__).resolve().parents[1] / "skills/rex-team/scripts/rex_team.py"
 FIXTURE = r"""
@@ -43,6 +44,8 @@ while True:
         report("working")
         time.sleep(4)
         report("done")
+    if Path("edit.txt").exists():
+        Path(task.parent.parent.name + ".txt").write_text("made here")
     tmp = task.with_name("reply.tmp")
     tmp.write_text("done 已收到\nKEY " + key + "\nBLOCK " + block + "\n\n仅用于隔离测试")
     tmp.rename(task.with_name("reply.md"))
@@ -369,6 +372,55 @@ class IsolatedRex(unittest.TestCase):
                 for key in (first, second):
                     self.cli("close", root, key, "--released")
         self.assertEqual(self.panes(), {self.host})
+
+    def test_worktrees_from_launch_to_cleaning_up(self):
+        project = self.root / "project"
+        project.mkdir()
+        (project / "edit.txt").write_text("x")
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+            subprocess.run(["git", *who, "-C", str(project), *args], check=True, env=self.env)
+        plan = {
+            "mode": "dispatch",
+            "layout": "shared",
+            "worktrees": True,
+            "goal": "x",
+            "language": "en",
+            "inputs": "x",
+            "deadline": "x",
+            "source": "fixture",
+            "members": [{"agent": "teamfixture", "role": "测试"}] * 2,
+            "tasks": [
+                {"id": f"T-0{n}", "goal": "x", "scope": "x", "acceptance": "x", "writes": ["."], "reads": []}
+                for n in (1, 2)
+            ],
+        }
+        flags = ("-S", self.addr, "-s", self.session, "-b", self.host, "--project", str(project))
+        self.assertIn("this machine", self.cli("create", *flags, plan=plan, code=2)["error"])
+        with patch.dict(self.env, REX_SERVER=self.addr):
+            made = self.cli("create", *flags[2:], plan=plan)
+            root = made["batch"]
+            self.assertEqual(made["overlaps"][0]["tasks"], ["T-01", "T-02"])
+            for name in ("M01", "M02"):
+                self.cli("launch", root, name)
+                self.cli("probe", root, name, "--timeout", "3")
+            # Both write the whole project and still run side by side.
+            self.assertEqual(len(self.cli("schedule", root, "--apply")["dispatched"]), 2)
+            self.cli("wait", root, "--timeout", "10")
+            self.assertEqual(sorted(p.name for p in project.glob("T-*")), [])
+            for ident in ("T-01", "T-02"):
+                self.cli("mark", root, ident, "accepted", "--note", "x")
+                self.assertEqual(self.cli("merge", root, ident)["merged"], [f"{ident}.txt"])
+            self.assertEqual((project / "T-01.txt").stat().st_mode & 0o777, 0o644)
+            self.cli("integrate", root, "--result", "passed", "--note", "x")
+            self.assertIn("close the panes", self.cli("clean", root, code=2)["error"])
+            for name in ("M01", "M02"):
+                self.cli("probe", root, name, "--timeout", "3")
+                self.cli("close", root, name, "--released")
+            self.assertEqual(
+                self.cli("clean", root), {"batch": root, "removed": ["M01", "M02"], "patches": []}
+            )
+        self.assertEqual(sorted(p.name for p in project.glob("T-*")), ["T-01.txt", "T-02.txt"])
 
     def test_pool_finishes_dependent_tasks_across_interruptions(self):
         """Two real panes, six tasks. Kill one scheduler and race two others along the way."""
