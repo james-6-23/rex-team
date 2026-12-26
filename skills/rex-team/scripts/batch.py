@@ -8,18 +8,46 @@ import re
 import stat
 import tempfile
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from string import Template
 
 SKILL = Path(__file__).resolve().parents[1]
 BASE = Path.home() / ".local/state/rex-team"
 AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
+ROUND_FIELDS = ("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress")
 TASK_ID = re.compile(r"(?:T-\d{2,}|D-01/M\d{2,})")
 
 
-def require(ok, message):
+class Problem(ValueError):
+    """A failed check. kind lets callers tell an exited member from a replaced one."""
+
+    def __init__(self, message, kind=None):
+        super().__init__(message)
+        self.kind = kind
+
+
+def require(ok, message, kind=None):
     if not ok:
-        raise ValueError(message)
+        raise Problem(message, kind)
+
+
+def now():
+    return datetime.now().astimezone()
+
+
+def when(text):
+    """Parse a timestamp. Without a UTC offset it can't be compared, so refuse it."""
+    require(isinstance(text, str), "时间必须是 ISO 8601 文本")
+    value = datetime.fromisoformat(re.sub("[zZ]$", "+00:00", text.strip()))
+    require(value.tzinfo, "时间必须带时区，例如 2026-01-01T18:00:00+08:00")
+    return value
+
+
+def stamp(task, name, value=None):
+    """Record when something happened. Older batches have no times, which means unknown."""
+    value = value or now()
+    task.setdefault("times", {})[name] = value.isoformat(timespec="seconds")
 
 
 def one_line(value):
@@ -38,12 +66,13 @@ def atomic_write(path, text):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_file(path):
+def read_file(path, limit=None):
     """Read only a single regular file. Never follow a receipt link or wait on a FIFO."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(fd)
         require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, f"异常文件 {path}")
+        require(limit is None or st.st_size <= limit, f"文件过大 {path}")
         data = f.read()
         require(st.st_mtime_ns == os.fstat(fd).st_mtime_ns, f"读取期间文件变化 {path}")
     return data.decode(), {"sha256": hashlib.sha256(data).hexdigest(), "mtime_ns": st.st_mtime_ns}
@@ -96,8 +125,10 @@ def prepare(plan, project, host):
             round=1,
             history=[],
             trust_actions=[],
+            times={},
         )
         tasks[ident] = task
+    deadline_at = plan.get("deadline_at")
     return {
         "mode": mode,
         "layout": layout,
@@ -106,6 +137,7 @@ def prepare(plan, project, host):
         "goal": one_line(plan["goal"]),
         "inputs": one_line(plan["inputs"]),
         "deadline": one_line(plan["deadline"]),
+        "deadline_at": when(deadline_at).isoformat() if deadline_at else None,
         "source": one_line(plan["source"]),
     }
 
@@ -115,7 +147,7 @@ def create(data):
     private_dir(BASE)
     root = Path(tempfile.mkdtemp(prefix="B-", dir=BASE)).resolve()
     one_line(str(root))
-    data.update(version=1, id=root.name)
+    data.update(version=1, id=root.name, created_at=now().isoformat(timespec="seconds"))
     if data["mode"] == "discussion":
         (root / "D-01").mkdir(mode=0o700)
     for ident in data["tasks"]:
@@ -124,8 +156,7 @@ def create(data):
     return root
 
 
-@contextmanager
-def locked(directory):
+def locate(directory):
     root = Path(directory)
     require(
         root.is_absolute() and root.parent == BASE.resolve() and re.fullmatch(r"B-[\w-]+", root.name),
@@ -133,18 +164,30 @@ def locked(directory):
     )
     private_dir(BASE)
     private_dir(root)
+    return root
+
+
+def load(directory):
+    """Read a batch without locking. batch.json is replaced atomically, so it is never half written."""
+    root = locate(directory)
+    data = json.loads(read_file(root / "batch.json")[0])
+    require(data["version"] == 1 and data["id"] == root.name, "批次标识或版本不符")
+    for ident, task in data["tasks"].items():
+        require(TASK_ID.fullmatch(ident) and type(task["round"]) is int, "任务编号或轮次异常")
+        current = root
+        for part in Path(ident).parts:
+            current /= part
+            private_dir(current)
+    return root, data
+
+
+@contextmanager
+def locked(directory):
+    root = locate(directory)
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        data = json.loads(read_file(root / "batch.json")[0])
-        require(data["version"] == 1 and data["id"] == root.name, "批次标识或版本不符")
-        for ident, task in data["tasks"].items():
-            require(TASK_ID.fullmatch(ident) and type(task["round"]) is int, "任务编号或轮次异常")
-            current = root
-            for part in Path(ident).parts:
-                current /= part
-                private_dir(current)
-        yield root, data
+        yield load(root)
     finally:
         os.close(fd)
 
@@ -166,6 +209,11 @@ def save(root, data):
             "deadline",
         )
     ]
+    for k in ("deadline_at", "created_at"):
+        if data.get(k):
+            lines.append(f"- {k}  {data[k]}")
+    if data.get("archived"):
+        lines.append(f"- archived  {data['archived']['at']}  {data['archived']['note']}")
     for ident, task in data["tasks"].items():
         lines += [
             "",
@@ -188,8 +236,12 @@ def paths(root, ident, task):
 
 def render(root, data, ident):
     task = data["tasks"][ident]
-    (root / ident / f"r{task['round']}").mkdir(mode=0o700)
+    # An interrupted run may have left this folder behind. It was never sent, so it can be
+    # filled again, but only while no member has written anything into it.
+    (root / ident / f"r{task['round']}").mkdir(mode=0o700, exist_ok=True)
     folder, key = paths(root, ident, task)
+    delivered = {"reply.md", "reply.tmp", "ack.json", "progress.json"} & set(os.listdir(folder))
+    require(not delivered, f"{key} 目录已有成员文件，停止生成工单")
     rules = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("\n## 成员交付\n", 1)[1]
     rules = rules.split("\n## 收尾\n", 1)[0].strip()
     values = {
@@ -197,7 +249,7 @@ def render(root, data, ident):
         "session": data["session"],
         "batch_goal": data["goal"],
         "inputs": data["inputs"],
-        "deadline": data["deadline"],
+        "deadline": data["deadline"] + (f"（{data['deadline_at']}）" if data.get("deadline_at") else ""),
         "key": key,
         "directory": folder,
         "reply": folder / "reply.md",
@@ -218,6 +270,7 @@ def render(root, data, ident):
     atomic_write(path, values["task_template"] + "\n")
     task["ticket"] = read_file(path)[1]
     task["state"] = "prepared"
+    stamp(task, "prepared")
 
 
 def verify_ticket(root, ident, task):
@@ -239,9 +292,7 @@ def revise(root, data, ident, instruction):
         task["limit"] = 200
     elif task["state"] != "blocked":
         require(sum(r["state"] != "blocked" for r in task["history"]) < 2, "已追加两轮")
-    task["history"].append(
-        {k: task.pop(k) for k in ("round", "state", "ticket", "receipt", "note", "followup") if k in task}
-    )
+    task["history"].append({k: task.pop(k) for k in ROUND_FIELDS if k in task})
     task["round"] = len(task["history"]) + 1
     task["followup"] = one_line(instruction)
     render(root, data, ident)

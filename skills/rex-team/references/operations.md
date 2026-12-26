@@ -36,6 +36,7 @@ JSON
 
 - layout 用 tabs（每人新 tab）、shared（新 tab 内分屏）或 here（主持人旁分屏，create 必须加 `-b "$HOST_BLOCK"`）。已确认主持人时其他布局也登记 -b。新建均保留当前焦点。
 - dispatch 自动编号 T-01、T-02。discussion 至少两人，编号 D-01/M01、D-01/M02。先讨论再实施时按 [圆桌](discussion.md) 分开建批次。
+- deadline 是给成员看的文字条件。deadline_at 可选，与 deadline 同级，用于判断超期，格式如 `2030-01-01T18:00:00+08:00`，必须带时区，没有明确时间点就不填。
 - 每个任务可补 output、limit（正整数字数）、project（派活时指定已授权 worktree）。复用时填 reuse 为完整 block ID，仅限允许使用、同项目、上下文相关、余量充足、空闲且无未提交输入的成员。不能确认就新建。圆桌首轮禁止复用。
 - 记录返回的 batch 绝对路径为 B，任务编号为 ID。脚本只把共享输入和该成员分工写入工单，不把其他人的答案发给成员。批次记录含工作路径和任务描述，不写凭据。
 
@@ -58,21 +59,70 @@ probe 返回终端状态，和工单验收分开。ready 表示识别到空输�
 ## 复核、追问与收尾
 
 ```sh
+python3 "$RT" watch "$B" --timeout 60
+python3 "$RT" status "$B" --live
 python3 "$RT" mark "$B" "$ID" received --note "已看到成员读取本轮工单"
-python3 "$RT" wait "$B" "$ID" --timeout 60
-python3 "$RT" status "$B"
 ```
 
-先做独立工作，再等回执。wait 省略编号时等全批，也可指定多个编号。超时要短于宿主命令超时，只表示未收齐。核对现场后按 [派活](dispatch.md) 处理截止条件，用 mark ... pending --note 记录待收原因。不要用 rex wait 判断交互任务是否完成，没有宿主唤醒机制时不承诺自动恢复。
+先做独立工作，再等回执。watch 默认收到任一份回执就返回，适合先到先审，--all 等全部，可指定多个编号。成员等待授权、请求协助、退出或被接管时也会提前返回。看 reason 和 triggered。
 
-status 收取回执并刷新索引。status 和 wait 会在 errors 中按编号列出异常回执，其他任务仍可单独复核。核对工单、回执、附件、改动及终端勘误，再根据结果选择对应操作。
+| reason | 含义 | 下一步 |
+|---|---|---|
+| receipt / complete | 有新回执 / 已收齐 | 复核，未收齐则再次 watch |
+| attention | 成员需要介入，见 alerts | 处理后再次 watch。暂时处理不了就指定其他编号，或加 --receipts 只等回执 |
+| timeout | 到时仍未收齐 | 看 alerts，按截止条件决定 |
+| not_dispatched | 剩余任务都没投递 | 先投递 |
+| error | 回执异常 | 人工核对，指定其余编号继续等 |
+
+watch 用 Rex 事件触发复查，事件只是提醒，结论始终来自文件和现场核验。events 为 lost 时已自动改为定时检查，不影响收件。命令结束后不会自动唤醒主持人，宿主没有后台任务通知时要自己再次执行。只需简单限时等全部回执时仍可用 wait。
+
+超时要短于宿主命令超时，只表示未收齐。核对现场后按 [派活](dispatch.md) 处理截止条件，用 mark ... pending --note 记录待收原因。不要用 rex wait 判断交互任务是否完成，没有宿主唤醒机制时不承诺自动恢复。
+
+status 收取回执并刷新索引，加 --live 还会只读查询每个终端，不确认信任、不投递、不关闭。state 是工单状态，terminal 是终端状态，两者分开看，终端空闲不等于已交付。progress.accepted 才是完成数，review 是待你复核的数量。耗时或时间为 null 表示没有依据，不要推算。alerts 中 quiet 和 idle 只提示核查，不能据此判失败或重启成员。
+
+成员可能写 ack.json（接单）和 progress.json（最近进展）。身份、轮次和时间都匹配时 sent 自动转为 received，不符的列在 ignored，不影响收回执。没有这两份文件也属正常。进展是成员自述，只供主持人参考，不转给其他成员，不作验收依据。
+
+status 和 wait 会在 errors 中按编号列出异常回执，其他任务仍可单独复核。核对工单、回执、附件、改动及终端勘误，再根据结果选择对应操作。
 
 - 通过复核后用 `mark "$B" "$ID" accepted --note "实际验收证据"`。拒收用 failed，注明反例。只允许从 review 验收，脚本会再次核对文件。
 - 需追问时用 `revise "$B" "$ID" --instruction "具体反例和本轮范围"`，生成新轮次后重新 probe 和 dispatch。旧回执保留。未发回执的权限阻塞解除后继续原轮。
 - 交付后核实无人接管、成员空闲、没有未保存输入和保留要求，再用 `close "$B" "$ID" --released`。仅关闭本批新建且已验收的对应 block。不要关闭整个 window 或 session。若成员误改会话名，核实没有其他人改名后恢复原名。
 
+## 报告与归档
+
+```sh
+python3 "$RT" report "$B"
+python3 "$RT" archive "$B" --note "交付结论"
+```
+
+report 在批次目录生成 report.md，含分工、各轮结论、证据路径、耗时、未决项和异常。可随时重新生成。结论取自回执首行，交付前仍要核对。archive 只登记时间和结论，不删文件、不关终端，有运行中或待审任务时会拒绝。归档后不能再投递或改验收结论，仍可 status、report 和 close。默认 list 不显示已归档批次，加 --all 可查。
+
 ## 中断或异常
 
-先 status 并核对 batch.json、实际终端和本轮文件。planned 可 launch，prepared 可核实后投递。launching 或 binding 表示创建结果可能未登记完整，按批次标签和 ID 核实，不能直接重复启动。sending 表示可能已送达，先核对接单证据和回执；仅当完整工单仍在预期输入框时再执行一次 dispatch 补 Enter。不要重发正文。sent、received、pending 继续原轮，accepted 不再派发。身份冲突、改稿或目录异常时保留证据并停止该项。所有人工 REX 操作显式指定会话、完整 block 和对应主机。
+```sh
+python3 "$RT" list --project "$ROOT"
+python3 "$RT" resume "$B"
+```
+
+list 按项目路径和主机筛选，远程主机加 -S。unfinished 有多个时由用户指定。legacy 是只有 index.md 的旧批次，只能人工核对。resume 核对工单、回执、会话、终端、进程和目录，为每项给出 evidence、risks、action 和可用的 command，本身不改批次、不建终端、不发按键，可重复执行。逐项核对后按 action 处理。
+
+| action | 处理 |
+|---|---|
+| launch | 从未启动，按原计划 launch |
+| adopt | 终端已建但没登记，核实后 `adopt "$B" "$ID"` 补登记，不重新启动 |
+| reset | 从未投递且终端确实不存在，`adopt "$B" "$ID" --missing` 退回待启动，再 launch |
+| dispatch | 先 probe，就绪后 dispatch 一次 |
+| enter | 工单仍完整留在输入框，再执行一次 dispatch，只补 Enter |
+| collect / review | 先 status 收取 / 直接复核原轮 |
+| decide | 看原因和历史轮次，按原规则决定是否 revise |
+| watch | 继续等原轮。迟到的回执按原编号收取 |
+| dialog | 弹窗交给用户处理，之后继续原轮 |
+| wait / retry | 连接恢复或前置成员启动后再处理 / 重新执行 resume |
+| inspect | 有歧义或身份、文件异常，保留现场交用户决定 |
+| skip | 已验收，不再派发 |
+
+任何情况都不要重发正文。终端已消失但工单已投递的任务不能重启，先等可能的迟到回执。原主持人终端由 host 字段记录，不要把当前焦点当成原主持人。换人主持且需要登记新终端时，用 `adopt "$B" --host "$HOST_BLOCK"`，原记录会保留。身份冲突、改稿或目录异常时保留证据并停止该项。所有人工 REX 操作显式指定会话、完整 block 和对应主机。
 
 官方参考见 [CLI 与定位](https://www.superlogical.com/rex/docs/automate/cli)、[命令参数](https://www.superlogical.com/rex/docs/reference/cli)、[终端方法](https://www.superlogical.com/rex/docs/reference/lua) 和 [程序状态协议](https://www.superlogical.com/rex/docs/build/program-status)。具体能力以目标 CLI 的 --help 和服务端 api describe 为准。
+
+已在 Rex 1.0.1（macOS）上实测的有：启动、投递、补登记、事件等待、断线降级和关闭。该版本不支持 send --submit 和 format 的 area 参数，这两条路径只经过模拟测试，跨主机恢复也未实测。

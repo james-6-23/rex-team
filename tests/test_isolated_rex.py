@@ -12,15 +12,36 @@ from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / "skills/rex-team/scripts/rex_team.py"
 FIXTURE = r"""
+import subprocess
 import sys
+import time
 from pathlib import Path
-if len(sys.argv) > 1:
-    print("\x1b]7501;app=teamfixture:state=" + sys.argv[1] + "\x1b\\", end="", flush=True)
+
+def report(state):
+    print("\x1b]7501;app=teamfixture:state=" + state + "\x1b\\", end="", flush=True)
+
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+if mode and mode not in ("ask", "exit", "slow"):
+    report(mode)
 while True:
     message = input("❯ ")
+    print("处理中", flush=True)
     _, key, rest = message.split(" ", 2)
     task = Path(rest.split(" ", 1)[1])
     block = task.read_text().split("完整 block 为 " + chr(96))[1].split(chr(96))[0]
+    if mode:
+        for part in task.read_text().split("```sh\n")[1:]:
+            subprocess.run(["/bin/sh", "-c", part.split("\n```")[0]], check=True)
+    if mode == "ask":
+        report("blocked:kind=permission")
+        time.sleep(60)
+    if mode == "exit":
+        time.sleep(3)
+        sys.exit(3)
+    if mode == "slow":
+        report("working")
+        time.sleep(4)
+        report("done")
     tmp = task.with_name("reply.tmp")
     tmp.write_text("done 已收到\nKEY " + key + "\nBLOCK " + block + "\n\n仅用于隔离测试")
     tmp.rename(task.with_name("reply.md"))
@@ -185,3 +206,128 @@ class IsolatedRex(unittest.TestCase):
         result = self.cli("probe", root, "T-02", "--timeout", "3")
         self.assertEqual(result["reported"], ["done"])
         self.assertEqual(result["state"], "ready")
+
+    def start(self, *modes, mode="dispatch", layout="tabs"):
+        plan = {
+            "mode": mode,
+            "layout": layout,
+            "goal": "恢复与等待",
+            "inputs": "仅模拟",
+            "deadline": "测试结束",
+            "source": "fixture",
+            "tasks": [
+                {"agent": "teamfixture", "goal": f"任务 {i}", "scope": "只读", "acceptance": "有回执"}
+                for i in range(len(modes))
+            ],
+        }
+        root = self.cli("create", "-S", self.addr, "-s", self.session, "-b", self.host, plan=plan)["batch"]
+        self.modes = dict(zip(json.loads((Path(root) / "batch.json").read_text())["tasks"], modes))
+        return root
+
+    def go(self, root, *ids):
+        for key in ids:
+            self.cli("launch", root, key, *([f"--arg={self.modes[key]}"] if self.modes[key] else []))
+            self.cli("probe", root, key, "--timeout", "3")
+            self.cli("dispatch", root, key)
+
+    def panes(self):
+        return {b["block_id"] for b in self.rex("block", "ls", "-s", self.session, "--json")["blocks"]}
+
+    def listeners(self):
+        """Event listeners of this private server only."""
+        out = subprocess.check_output(["ps", "-axo", "command"], text=True)
+        return [s for s in out.splitlines() if self.addr in s and " events " in s]
+
+    def edit(self, root, key, drop=(), **fields):
+        path = Path(root) / "batch.json"
+        data = json.loads(path.read_text())
+        data["tasks"][key].update(fields)
+        for name in drop:
+            data["tasks"][key].pop(name, None)
+        path.write_text(json.dumps(data))
+
+    def test_resume_after_interrupted_launch(self):
+        """Both modes. The pane exists but the host died before recording it."""
+        for mode, first, second in (("dispatch", "T-01", "T-02"), ("discussion", "D-01/M01", "D-01/M02")):
+            with self.subTest(mode=mode):
+                root = self.start("", "", mode=mode, layout="shared")
+                block = self.cli("launch", root, first)["block"]
+                shutil.rmtree(Path(root) / first / "r1")
+                self.edit(root, first, ("block", "window", "ticket", "created"), state="launching")
+                before, saved = self.panes(), (Path(root) / "batch.json").read_bytes()
+                plans = [self.cli("resume", root) for _ in range(2)]
+                self.assertEqual(plans[0], plans[1])
+                self.assertEqual((self.panes(), (Path(root) / "batch.json").read_bytes()), (before, saved))
+                self.assertEqual(plans[0]["tasks"][first]["action"], "adopt")
+                self.assertEqual(plans[0]["tasks"][second]["action"], "wait")
+                self.cli("launch", root, first, code=2)
+                self.assertEqual(self.cli("adopt", root, first)["block"], block)
+                self.assertEqual(self.cli("resume", root)["tasks"][first]["action"], "dispatch")
+                self.cli("dispatch", root, first)
+                self.go(root, second)
+                result = self.cli("watch", root, "--all", "--timeout", "10")
+                self.assertEqual(result["reason"], "complete")
+                if mode == "discussion":
+                    for mine, other in ((first, second), (second, first)):
+                        ticket = (Path(root) / mine / "r1/task.md").read_text()
+                        self.assertNotIn(other, ticket)
+                for key in (first, second):
+                    self.cli("mark", root, key, "accepted", "--note", "已核实")
+                self.cli("archive", root, "--note", "已交付")
+                self.assertTrue(self.cli("report", root)["complete"])
+                for key in (first, second):
+                    self.cli("close", root, key, "--released")
+        self.assertEqual(self.panes(), {self.host})
+
+    def test_watch_wakes_for_receipt_permission_and_exit(self):
+        root = self.start("slow", "ask", "exit")
+        self.go(root, "T-01")
+        result = self.cli("watch", root, "T-01", "--timeout", "12")
+        self.assertEqual((result["reason"], result["events"]), ("complete", "active"))
+        self.assertNotIn("ignored", result)
+        task = json.loads((Path(root) / "batch.json").read_text())["tasks"]["T-01"]
+        self.assertEqual({"ack", "progress"} & set(task), {"ack", "progress"})
+        self.go(root, "T-02")
+        result = self.cli("watch", root, "T-02", "--timeout", "12", code=1)
+        self.assertEqual(result["alerts"]["T-02"][0]["code"], "waiting")
+        self.go(root, "T-03")
+        result = self.cli("watch", root, "T-03", "--timeout", "12", code=1)
+        self.assertEqual(result["alerts"]["T-03"][0]["code"], "gone")
+        self.assertIn("退出码 3", result["alerts"]["T-03"][0]["message"])
+        before = self.panes()
+        live = self.cli("status", root, "--live")["tasks"]
+        self.assertEqual([live[k]["terminal"] for k in live], ["idle", "waiting", "gone"])
+        self.assertEqual(self.panes(), before)
+        steps = self.cli("resume", root)["tasks"]
+        self.assertEqual([steps[k]["action"] for k in steps], ["review", "dialog", "inspect"])
+        self.assertEqual(self.listeners(), [])
+
+    def test_watch_survives_a_lost_event_stream_and_termination(self):
+        root = self.start("slow", "ask")
+        cmd = [sys.executable, str(CLI), "watch", root, "--timeout", "12"]
+
+        def watching():
+            proc = subprocess.Popen(cmd, env=self.env, cwd=self.root, stdout=subprocess.PIPE, text=True)
+            for _ in range(100):
+                if self.listeners():
+                    return proc
+                time.sleep(0.05)
+            self.fail("没有订阅事件")
+
+        self.go(root, "T-01")
+        proc = watching()
+        subprocess.run(["pkill", "-f", f"{self.addr} events"], check=True)
+        result = json.loads(proc.communicate(timeout=15)[0])
+        self.assertEqual((result["reason"], result["events"]), ("receipt", "lost"))
+        self.cli("mark", root, "T-01", "accepted", "--note", "已核实")
+        cmd.append("--receipts")
+        self.go(root, "T-02")
+        proc = watching()
+        proc.terminate()
+        proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 128 + 15)
+        self.assertEqual(self.listeners(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

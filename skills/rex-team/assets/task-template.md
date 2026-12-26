@@ -29,8 +29,24 @@ $followup
 
 $rules
 
+## 接单与进展
+
+这两份文件可选，写不了就跳过，不影响交付。只写本轮目录，写好临时文件再更名，写回执后不再更新。
+
+核对工单无误后执行一次，表示已接单。
+
+```sh
+printf '{"key":"%s","block":"%s","at":"%s"}\n' '$key' '$block' "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" > '$directory/ack.tmp' && mv '$directory/ack.tmp' '$directory/ack.json'
+```
+
+进入新阶段或需要协助时更新进展，不需要定时汇报。替换末尾两个参数，依次是阶段（40 字内，需要协助时固定写 blocked）和摘要（一句话，200 字内，不含双引号和反斜杠）。摘要不写凭据、终端原文或其他成员的答案。
+
+```sh
+printf '{"key":"%s","block":"%s","at":"%s","stage":"%s","summary":"%s"}\n' '$key' '$block' "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" '阶段' '摘要' > '$directory/progress.tmp' && mv '$directory/progress.tmp' '$directory/progress.json'
+```
+
 ## 回执模板
 
-在本轮目录写 reply.tmp，替换括号内的提示文字，首行状态三选一。确认无误且目标不存在后在同目录更名为 `$reply`。
+在本轮目录写 reply.tmp，替换括号内的提示文字，首行状态三选一，前三行之间不空行。确认无误且目标不存在后在同目录更名为 `$reply`。
 
 $reply_template

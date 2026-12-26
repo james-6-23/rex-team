@@ -11,7 +11,7 @@ import unicodedata
 from functools import cached_property
 from pathlib import Path
 
-from batch import AGENTS, paths, render, require, save, verify_ticket
+from batch import AGENTS, now, paths, render, require, save, stamp, verify_ticket, when
 
 
 class Rex:
@@ -62,11 +62,17 @@ class Rex:
     def blocks(self):
         return {b["block_id"]: b for b in self.json("block", "ls", "-s", self.session, "--json")["blocks"]}
 
+    def everywhere(self):
+        """Panes of every session, since a pane can be moved to another session after launch."""
+        sessions = [s["session_id"] for s in self.json("ls", "--json")["sessions"]]
+        return [b for s in sessions for b in self.json("block", "ls", "-s", s, "--json")["blocks"]]
+
     def target(self, block):
         row = self.blocks().get(block)
         require(
             row and row.get("window_id") and row["creator_name"] == "com.superlogical.terminal",
             f"找不到指定会话内的终端，请核实完整 ID {block}",
+            "gone",
         )
         return row
 
@@ -100,10 +106,14 @@ class Rex:
         return result
 
 
+def pane_label(root, ident):
+    return f"{root.name}-{ident.replace('/', '-')}"
+
+
 def launch(rex, root, data, ident, cli_args, interactive):
     task = data["tasks"][ident]
     require(task["state"] == "planned", "已尝试创建，先核实索引和现场，不要重复启动")
-    label = f"{root.name}-{ident.replace('/', '-')}"
+    label = pane_label(root, ident)
     existing = rex.blocks()
     if task["reuse"]:
         block = task["reuse"]
@@ -131,19 +141,64 @@ def launch(rex, root, data, ident, cli_args, interactive):
             args += ["--add-dir", str(root / ident)]
         # The client may time out after the server already created the pane.
         task.update(state="launching", label=label)
+        stamp(task, "launching")
         save(root, data)
         result = rex.json(*args, *cli_args)
         (block,) = result["block_ids"]
         require(block not in existing and block != anchor, "创建结果异常，勿重试")
     task.update(block=block, created=not task["reuse"], state="binding")
     save(root, data)
-    row = rex.target(block)
+    return bind(rex, root, data, ident)
+
+
+def bind(rex, root, data, ident):
+    task = data["tasks"][ident]
+    row = rex.target(task["block"])
     if task["created"]:
-        require(row.get("label") == label, "新终端标签不符")
+        require(row.get("label") == task["label"], "新终端标签不符")
     task["window"] = row["window_id"]
     render(root, data, ident)
     save(root, data)
+    block = task["block"]
     return {"block": block, "window": task["window"], "task": str(paths(root, ident, task)[0] / "task.md")}
+
+
+def adopt(rex, root, data, ident, missing):
+    """Finish registering an interrupted launch. Creates no pane and presses no key."""
+    task = data["tasks"][ident]
+    label = pane_label(root, ident)
+    if missing:
+        require(
+            task["state"] in ("launching", "binding", "prepared")
+            and task["round"] == 1
+            and not task["reuse"],
+            "只有本批新建、从未投递的首轮成员可以退回待启动",
+        )
+        started = task.get("times", {}).get("launching")
+        require(not started or (now() - when(started)).total_seconds() >= 30, "刚发起创建，请稍后再核对")
+        found = [
+            b["block_id"]
+            for b in rex.everywhere()
+            if b.get("label") == label or b["block_id"] == task.get("block")
+        ]
+        require(not found, f"终端仍存在，不能重新启动 {found}")
+        if task.get("block"):
+            task.setdefault("abandoned", []).append(task["block"])
+        for field in ("block", "created", "window", "pid", "label", "ticket"):
+            task.pop(field, None)
+        task.update(state="planned", trust_actions=[])
+        save(root, data)
+        return {"state": "planned"}
+    require(task["state"] in ("launching", "binding"), "只补登记创建中断的任务")
+    if "block" not in task:
+        found = [b["block_id"] for b in rex.everywhere() if b.get("label") == label]
+        require(len(found) == 1, f"标签 {label} 匹配到 {len(found)} 个终端，保留现场并人工核对 {found}")
+        require(all(t.get("block") != found[0] for t in data["tasks"].values()), "成员 block 已占用")
+        task.update(block=found[0], created=True, label=label)
+    # Raises when the pane was replaced, exited or runs in another directory.
+    identity(rex, {**task, "window": rex.target(task["block"])["window_id"]})
+    task["state"] = "binding"
+    return bind(rex, root, data, ident)
 
 
 def matches(fg, agent):
@@ -164,15 +219,17 @@ def identity(rex, task):
     require(
         row["window_id"] == task["window"] and (not task["created"] or row.get("label") == task["label"]),
         "终端已移动或更名",
+        "moved",
     )
     process = rex.call(block, "process")
-    require(process.get("last_exit") is None, "成员进程已退出")
+    require(process.get("last_exit") is None, "成员进程已退出", "gone")
     fg = process.get("foreground") or {}
     if not fg or not matches(fg, task["agent"]):
-        require("pid" not in task, "前台进程已切换")
+        require("pid" not in task, "前台进程已切换", "replaced")
         return None
-    require(fg.get("cwd") and Path(fg["cwd"]).resolve() == Path(task["project"]), "成员工作目录不符")
-    require(fg["pid"] == task.get("pid", fg["pid"]), "成员进程已更换")
+    here = fg.get("cwd") and Path(fg["cwd"]).resolve() == Path(task["project"])
+    require(here, "成员工作目录不符", "replaced")
+    require(fg["pid"] == task.get("pid", fg["pid"]), "成员进程已更换", "replaced")
     return fg
 
 
@@ -413,15 +470,24 @@ def poll(rex, task, done, seconds):
         time.sleep(0.3)
 
 
+def ticket_message(path, key):
+    return f"[rex-task] {key} 请读取并执行工单，按约定写回执 {path}"
+
+
+def unsent(result, task, message):
+    """True when the ticket is complete in the input box and only Enter is missing."""
+    return (
+        set(result.get("reported", [])) <= {"idle", "done"}
+        and result["state"] == "starting"
+        and squash(composer(result.get("screen", ""), task["agent"])) == squash(message)
+    )
+
+
 def press_enter(rex, task, message, target):
     """Submit only when the box holds exactly this ticket. Never types the text again."""
 
     def waiting(result):
-        return (
-            set(result.get("reported", [])) <= {"idle", "done"}
-            and result["state"] == "starting"
-            and squash(composer(result.get("screen", ""), task["agent"])) == squash(message)
-        )
+        return unsent(result, task, message)
 
     require(
         waiting(poll(rex, task, waiting, 5)),
@@ -437,17 +503,16 @@ def press_enter(rex, task, message, target):
 
 def dispatch(rex, root, data, ident, checked):
     task = data["tasks"][ident]
-    require(
-        task["state"] in ("prepared", "sending") and not task.get("closed"), "没有待投递工单，勿重复发送"
-    )
+    require(task["state"] in ("prepared", "sending") and not task.get("closed"), "没有待投递工单，勿重复发送")
     path, key = verify_ticket(root, ident, task)
     require(not os.path.lexists(path.with_name("reply.md")), "回执已存在，禁止重发")
-    message = f"[rex-task] {key} 请读取并执行工单，按约定写回执 {path}"
+    message = ticket_message(path, key)
     target = ["-s", rex.session, "-b", task["block"]]
     if task["state"] == "prepared":
         submit = rex.submit
         check_ready(rex, task, checked)
         task["state"] = "sending"
+        stamp(task, "sending")
         save(root, data)
         rex.run("send", *target, *(["--submit"] if submit else []), message)
         if not submit:
@@ -456,6 +521,7 @@ def dispatch(rex, root, data, ident, checked):
         # An earlier attempt stopped before Enter. Finish it without retyping.
         press_enter(rex, task, message, target)
     task["state"] = "sent"
+    stamp(task, "sent")
     save(root, data)
     return {"state": "sent", "key": key}
 
@@ -474,5 +540,6 @@ def close(rex, root, data, ident, checked):
     rex.run("block", "close", "-s", rex.session, task["block"])
     require(task["block"] not in rex.blocks(), "终端仍存在，请核对现场")
     task["closed"] = True
+    stamp(task, "closed")
     save(root, data)
     return {"closed": task["block"]}
