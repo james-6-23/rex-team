@@ -17,7 +17,7 @@ BASE = Path.home() / ".local/state/rex-team"
 AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
 ROUND_FIELDS = (
     *("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress"),
-    *("member", "upstream", "reviewed", "changes", "handover"),
+    *("member", "upstream", "reviewed", "changes", "handover", "length"),
 )
 # A pool task borrows these from its member for one round.
 PANE_FIELDS = ("agent", "block", "window", "created", "label", "pid", "closed")
@@ -51,8 +51,8 @@ def when(text):
 
 
 def stamp(task, name, value=None):
-    """Record when something happened. Older batches have no times, which means unknown."""
-    value = value or now()
+    """Record when something happened, in local time. Older batches have no times, meaning unknown."""
+    value = (value or now()).astimezone()
     task.setdefault("times", {})[name] = value.isoformat(timespec="seconds")
 
 
@@ -239,6 +239,11 @@ def locked(directory):
         os.close(fd)
 
 
+def superseded(task, item):
+    """An earlier round sent back before any verdict. The newer round is the one to judge."""
+    return item is not task and item["state"] == "review"
+
+
 def save(root, data):
     atomic_write(root / "batch.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     lines = [f"# {data['id']}  {data['goal']}", "", "由 batch.json 生成，仅供查看。", ""]
@@ -274,7 +279,8 @@ def save(root, data):
         ]
         for item in task["history"] + [task]:
             who = f"  {item['member']}" if item.get("member") else ""
-            lines.append(f"- {ident}/r{item['round']}{who}  {item['state']}  {item.get('note', '')}")
+            state = f"superseded by r{item['round'] + 1}" if superseded(task, item) else item["state"]
+            lines.append(f"- {ident}/r{item['round']}{who}  {state}  {item.get('note', '')}")
     atomic_write(root / "index.md", "\n".join(lines) + "\n")
 
 

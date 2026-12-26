@@ -61,6 +61,8 @@ def markdown(root, data, errors):
             folder = round_dir(root, ident, item) if "ticket" in item else None
             line, problem = verdict(root, ident, item)
             label = LABELS.get(item["state"], item["state"])
+            if batch.superseded(task, item):
+                label = f"未验收，已由第 {item['round'] + 1} 轮取代"
             member = f"  {item['member']}" if item.get("member") else ""
             body.append(f"- 第 {item['round']} 轮{member}  {label}")
             if item.get("reviewed"):
@@ -76,6 +78,8 @@ def markdown(root, data, errors):
                     problems.append(f"{ident} 第 {item['round']} 轮期间有声明范围外的改动  {text}")
                 if "unknown" in item["changes"]:
                     problems.append(f"{ident} 第 {item['round']} 轮{outline}")
+            if monitor.oversize(item):
+                problems.append(f"{ident} 第 {item['round']} 轮{monitor.oversize(item)}")
             if item.get("handover"):
                 problems.append(f"{ident} 第 {item['round']} 轮由 {item['member']} 中途交接  {item['note']}")
             if item.get("note"):

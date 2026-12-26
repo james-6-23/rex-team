@@ -7,7 +7,7 @@ import sys
 import time
 import unittest
 from argparse import Namespace
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -507,6 +507,20 @@ class Notes(Phase3):
         self.assertFalse({"ack", "progress"} & set(task))
         self.assertTrue({"ack", "progress", "times"} <= set(task["history"][0]))
 
+    def test_member_times_are_kept_in_local_time(self):
+        self.make(dispatch=True)
+        at = batch.now().replace(microsecond=0) + timedelta(seconds=1)
+        local = at.isoformat()
+        # A zone no test machine uses, so the check also holds where local time is UTC.
+        foreign = at.astimezone(timezone(timedelta(hours=5, minutes=45))).isoformat()
+        self.note("ack.json", at=foreign)
+        self.progress(at=foreign)
+        self.assertNotIn("ignored", self.collect())
+        task = self.task()
+        self.assertEqual(
+            [task["times"]["received"], task["ack"]["at"], task["progress"]["at"]], [local, local, local]
+        )
+
     def test_bad_notes_are_ignored_and_reported(self):
         self.make(dispatch=True)
         folder, key = self.folder()
@@ -743,6 +757,61 @@ class Watch(Phase3):
             events.close()
         self.assertIsNotNone(events.process.returncode)
         self.assertFalse(events.reader.is_alive())
+
+
+class Length(Phase3):
+    def answer(self, ident, conclusion):
+        path = self.reply(ident)
+        section = "" if conclusion is None else f"\n\n## 结论\n{conclusion}"
+        path.write_text(path.read_text().replace("\n\n关键证据", f"{section}\n\n## 关键证据\n" + "多" * 50))
+
+    def test_words(self):
+        for text, count in (
+            ("推荐 B，约 300ms。", 5),
+            ("fetcher.py:9-18", 2),
+            ("- **429** `a_b`", 2),
+            ("", 0),
+            ("甲\n### 小标题\n乙", 5),
+        ):
+            with self.subTest(text=text):
+                found = monitor.measure(f"done 好\n## 结论\n{text}\n## 其他\n很多字", 400)
+                self.assertEqual(found, {"count": count, "limit": 400})
+
+    def test_long_or_missing_conclusions_are_listed_but_do_not_block(self):
+        self.plan["tasks"][0]["limit"] = 10
+        self.make(count=3, dispatch=True)
+        for ident, text in zip(self.ids, ("字" * 11, None, "字" * 10)):
+            self.answer(ident, text)
+        result = monitor.wait(self.root, 0)
+        self.assertFalse(result["errors"])
+        self.assertEqual(set(result["over_limit"]), {"T-01", "T-02"})
+        self.assertIn("11 字，超过上限 10 字", result["over_limit"]["T-01"])
+        self.assertIn("缺少", result["over_limit"]["T-02"])
+        self.run_cli("mark", task="T-01", state="accepted", note="内容可用")
+        self.assertEqual(set(monitor.wait(self.root, 0)["over_limit"]), {"T-02"})
+        self.assertEqual(len([p for p in self.run_cli("report")["problems"] if "结论" in p]), 2)
+
+    def test_tickets_that_never_asked_for_the_section_are_not_measured(self):
+        self.make(dispatch=True)
+        path = self.folder()[0] / "task.md"
+        path.write_text(path.read_text().replace("## 结论\n", ""))
+        self.edit(ticket=batch.read_file(path)[1])
+        self.reply()
+        self.assertNotIn("over_limit", monitor.wait(self.root, 0))
+        self.assertNotIn("length", self.task())
+
+    def test_a_replaced_round_is_not_shown_as_waiting_for_review(self):
+        self.make(dispatch=True)
+        self.answer("T-01", "字")
+        monitor.wait(self.root, 0)
+        self.run_cli("revise", task="T-01", instruction="补证据")
+        self.assertIn("length", self.task()["history"][0])
+        self.assertNotIn("length", self.task())
+        self.run_cli("report")
+        text = (self.root / "report.md").read_text()
+        self.assertIn("第 1 轮  未验收，已由第 2 轮取代", text)
+        self.assertNotIn("待主持人复核", text)
+        self.assertIn("T-01/r1  superseded by r2", (self.root / "index.md").read_text())
 
 
 class Reports(Phase3):

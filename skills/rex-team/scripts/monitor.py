@@ -12,6 +12,32 @@ from batch import locked, now, one_line, read_file, require, round_dir, save, st
 
 DELIVERED = ("sending", "sent", "received", "pending")
 STAGE, SUMMARY = 40, 200
+CONCLUSION = "## 结论"
+# Each Chinese character counts as one, and so does each run of letters and digits.
+HAN = r"\u3400-\u9fff\uf900-\ufaff"
+WORD = re.compile(rf"[{HAN}]|[^\W_{HAN}]+(?:[.'_-][^\W_{HAN}]+)*")
+
+
+def measure(text, limit):
+    """Size of the conclusion section. count is None when the member left the section out."""
+    lines = [line.rstrip() for line in text.splitlines()]
+    if CONCLUSION not in lines:
+        return {"count": None, "limit": limit}
+    body = lines[lines.index(CONCLUSION) + 1 :]
+    end = next((i for i, line in enumerate(body) if line.startswith("## ")), len(body))
+    return {"count": len(WORD.findall("\n".join(body[:end]))), "limit": limit}
+
+
+def oversize(item):
+    """Why a round breaks its length limit, or None. Rounds from older tickets were never measured."""
+    size = item.get("length")
+    if not size:
+        return None
+    if size["count"] is None:
+        return "回执缺少「结论」小节，无法核对字数"
+    if size["count"] > size["limit"]:
+        return f"结论 {size['count']} 字，超过上限 {size['limit']} 字"
+    return None
 
 
 def read_note(folder, name, key, task):
@@ -25,7 +51,7 @@ def read_note(folder, name, key, task):
     since = task.get("times", {}).get("sending")
     require(not since or at >= when(since), "时间早于本轮投递")
     require(at <= now() + timedelta(minutes=1), "时间在未来")
-    note = {"at": at.isoformat(timespec="seconds")}
+    note = {"at": at.astimezone().isoformat(timespec="seconds")}
     if name == "progress.json":
         for field, longest in (("stage", STAGE), ("summary", SUMMARY)):
             note[field] = one_line(value.get(field))
@@ -86,7 +112,10 @@ def collect(root, ident, task):
         f"{key} 回执首行或正文无效",
     )
     task.update(receipt=seen, state="review" if status[1] == "done" else status[1])
-    stamp(task, "reply", datetime.fromtimestamp(seen["mtime_ns"] / 1e9, timezone.utc).astimezone())
+    # Only tickets that asked for the section can be held to it.
+    if CONCLUSION in read_file(path)[0].splitlines():
+        task["length"] = measure(text, task["limit"])
+    stamp(task, "reply", datetime.fromtimestamp(seen["mtime_ns"] / 1e9, timezone.utc))
     return ignored
 
 
@@ -156,6 +185,9 @@ def scan(directory, selected=None, force=False):
         }
         if any(unchecked.values()):
             result["unverified"] = {i: reason for i, reason in unchecked.items() if reason}
+        long = {i: oversize(t) for i, t in tasks.items() if t["state"] in ("review", "failed", "blocked")}
+        if any(long.values()):
+            result["over_limit"] = {i: reason for i, reason in long.items() if reason}
         return data, result
 
 

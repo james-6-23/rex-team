@@ -184,6 +184,7 @@ def schedule(directory, apply=False, timeout=0, checked=()):
         "errors": errors,
         "next": advice(data, ready, apply, views, waiting),
     }
-    if "unverified" in collected:
-        result["unverified"] = collected["unverified"]
+    for name in ("unverified", "over_limit"):
+        if name in collected:
+            result[name] = collected[name]
     return result

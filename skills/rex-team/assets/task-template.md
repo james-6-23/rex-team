@@ -23,7 +23,7 @@ $mode_rules
 ## 验收和交付
 
 $acceptance
-产物 $output。结论正文最多 $limit 字，元信息与附件另计。截止条件为 $deadline。
+产物 $output。回执的「结论」小节最多 $limit 字，汉字每个算一字，连续的英文或数字算一字，标点不计。其他小节只列要点，不得把正文移过去。截止条件为 $deadline。
 $followup
 
 ## 成员交付
