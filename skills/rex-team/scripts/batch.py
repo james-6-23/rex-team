@@ -17,7 +17,7 @@ BASE = Path.home() / ".local/state/rex-team"
 AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
 ROUND_FIELDS = (
     *("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress"),
-    *("member", "upstream", "reviewed"),
+    *("member", "upstream", "reviewed", "changes", "handover"),
 )
 # A pool task borrows these from its member for one round.
 PANE_FIELDS = ("agent", "block", "window", "created", "label", "pid", "closed")
@@ -335,15 +335,24 @@ def revise(root, data, ident, instruction):
     # A review stays valid for the version it read. Once that version is replaced, look again.
     target = data["tasks"].get(task.get("review_of"))
     outdated = task["state"] == "accepted" and target and target["round"] > task["reviewed"]["round"]
+    # A failed integration is the only thing that reopens accepted work, and only what it names.
+    last = (data.get("integration") or [{}])[-1]
+    reopened = (
+        task["state"] == "accepted"
+        and last.get("result") == "failed"
+        and last["versions"].get(ident) == task["round"]
+        and ident in last["affected"]
+    )
     require(
-        (task["state"] in ("failed", "blocked", "review") or outdated) and "receipt" in task,
-        "只对已有回执的待审、失败或阻塞任务，以及被审版本已更新的审查开新轮次",
+        (task["state"] in ("failed", "blocked", "review") or outdated or reopened) and "receipt" in task,
+        "只对已有回执的待审、失败或阻塞任务，被审版本已更新的审查，以及集成失败时列出的任务开新轮次",
     )
     if data["mode"] == "discussion":
         require(task["round"] < 2, "圆桌最多追问一次")
         task["limit"] = 200
-    elif task["state"] not in ("blocked", "accepted"):
-        require(sum(r["state"] not in ("blocked", "accepted") for r in task["history"]) < 2, "已追加两轮")
+    elif task["state"] != "blocked" and not outdated:
+        free = ("blocked", "handed_over", *(["accepted"] if target else []))
+        require(sum(r["state"] not in free for r in task["history"]) < 2, "已追加两轮")
     instruction = one_line(instruction)
     past = {k: task.pop(k) for k in ROUND_FIELDS if k in task}
     task["history"].append(past)

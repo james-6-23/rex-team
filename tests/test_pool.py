@@ -1,6 +1,9 @@
 """Fixed team, many tasks: planning, scheduling, reuse and cross review against a fake Rex."""
 
+import os
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from datetime import timedelta
@@ -10,6 +13,7 @@ from unittest.mock import patch
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS), str(TESTS.parent / "skills/rex-team/scripts")]
 import batch
+import changes
 import live
 import monitor
 import pool
@@ -37,6 +41,13 @@ def six():
 
 
 class PoolCase(base.Phase3):
+    def setUp(self):
+        super().setUp()
+        # Real CLIs are never started here, not even for their help text.
+        self.private = patch.object(terminal, "private_flag", return_value="--no-daemon")
+        self.private.start()
+        self.addCleanup(self.private.stop)
+
     def plan_pool(self, tasks, members=2, **extra):
         self.plan.update(tasks=tasks, members=[{"agent": "codex"}] * members, **extra)
         return pool.prepare(self.plan, self.project, "block:host")
@@ -73,6 +84,21 @@ class PoolCase(base.Phase3):
 
     def mark(self, ident, state="accepted"):
         self.run_cli("mark", task=ident, state=state, note="已复核")
+
+    def integrate(self, result, *affected):
+        return self.run_cli("integrate", task=list(affected), result=result, note="运行全部测试")
+
+    def write(self, name, text):
+        path = self.project / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(text)
+
+    def lose(self, name):
+        del self.rex.rows[self.data()["members"][name]["block"]]
+
+    def hand_over(self, ident, to=None, alive=False, stopped=False):
+        with patch.object(terminal.os, "kill", side_effect=None if alive else ProcessLookupError):
+            return self.run_cli("handover", task=ident, note="终端崩溃", to=to, stopped=stopped)
 
     def sends(self):
         return [c for c in self.rex.commands if c[0] == "send"]
@@ -178,6 +204,9 @@ class Scheduling(PoolCase):
         self.mark("T-06")
         result = self.go()
         self.assertIn("集成检查", result["next"])
+        self.assertFalse(self.run_cli("report")["complete"])
+        self.integrate("passed")
+        self.assertIn("archive", self.go()["next"])
         self.assertEqual((result["progress"]["accepted"], len(self.sends())), (6, 6))
         report = self.run_cli("report")
         self.assertTrue(report["complete"])
@@ -482,6 +511,312 @@ class Following(PoolCase):
         self.run_cli("adopt", task="M01", missing=False, host=None)
         self.assertEqual(recover.resume(self.root)["members"]["M01"]["action"], "keep")
         self.assertEqual(recover.listing(self.project, None, False)["unfinished"], [self.root.name])
+
+
+class Handover(PoolCase):
+    def start(self, **extra):
+        self.make_pool(
+            [
+                task("T-01", writes=["src"], reads=[], **extra),
+                task("T-02", writes=["src/sub"], reads=[]),
+                task("T-03", review_of="T-01"),
+            ],
+            members=3,
+        )
+        self.go()
+
+    def test_replacement_gets_a_new_round_and_the_old_one_stays(self):
+        self.start()
+        self.write("src/half.py", "写了一半")
+        self.note("ack.json")
+        old = self.folder()[0]
+        with self.assertRaisesRegex(ValueError, "仍存在"):
+            self.hand_over("T-01")
+        self.lose("M01")
+        with self.assertRaisesRegex(ValueError, "仍在运行"):
+            self.hand_over("T-01", alive=True)
+        self.rex.commands.clear()
+        self.assertEqual(self.plan_for()["action"], "handover")
+        self.assertEqual(self.pairs(self.go()), [])
+        result = self.hand_over("T-01", to="M02")
+        self.assertEqual((result["from"], result["round"]), ("M01", 2))
+        # The half-written files stay reserved for the replacement.
+        self.assertIn("T-01", str(self.go(apply=False)["waiting"]["T-02"]))
+        self.assertEqual(self.pairs(self.go()), [("T-01", "M02")])
+        text = (self.folder()[0] / "task.md").read_text()
+        for piece in ("上一轮由 M01 执行，中途退出", "新增 src/half.py", str(old), "T-01/r2"):
+            self.assertIn(piece, text)
+        # A receipt from the dead member's round is reported but delivers nothing.
+        (old / "reply.md").write_text("done 迟到\nKEY x\nBLOCK y\n\n证据")
+        result = monitor.wait(self.root, 0)
+        self.assertIn("只归入原轮", str(result["ignored"]["T-01"]))
+        self.assertEqual(result["tasks"]["T-01"]["state"], "sent")
+        self.write("src/half.py", "写完")
+        self.deliver("T-01")
+        # Both of them wrote this version, so only the third member may review it.
+        self.assertIn(("T-03", "M03"), self.pairs(self.go()))
+        report = self.run_cli("report")
+        self.assertTrue(any("中途交接" in p for p in report["problems"]))
+        self.assertIn("第 1 轮  M01  已交接", Path(report["report"]).read_text())
+
+    def test_member_that_may_live_on_in_the_background_needs_the_user(self):
+        with patch.object(terminal, "private_flag", return_value=None):
+            self.start()
+        with self.assertRaisesRegex(ValueError, "仍存在"):
+            self.hand_over("T-01", stopped=True)
+        self.lose("M01")
+        with self.assertRaisesRegex(ValueError, "后台"):
+            self.hand_over("T-01")
+        self.assertEqual(self.task()["state"], "sent")
+        self.assertEqual(self.hand_over("T-01", stopped=True)["round"], 2)
+
+    def test_private_flag_is_used_only_when_supported(self):
+        self.private.stop()
+        self.addCleanup(self.private.start)
+
+        def flag(agent, args=(), text="  --no-daemon  x\n  --standalone  y", remote=None):
+            done = subprocess.CompletedProcess([], 0, text, "")
+            with patch.object(terminal.subprocess, "run", return_value=done):
+                return terminal.private_flag(agent, list(args), remote)
+
+        self.assertEqual(flag("codex"), "--no-daemon")
+        self.assertEqual(flag("opencode"), "--standalone")
+        self.assertIsNone(flag("codex", text="  --no-daemonize"))
+        self.assertIsNone(flag("codex", args=["--remote=ws://x"]))
+        self.assertIsNone(flag("opencode", remote="other"))
+        self.assertIsNone(flag("claude"))
+        self.assertEqual(flag("codex", args=["--no-daemon"], text=""), "--no-daemon")
+
+    def test_only_agreed_candidates_and_only_unfinished_work(self):
+        self.start(eligible_members=["M01"])
+        self.lose("M01")
+        with self.assertRaisesRegex(ValueError, "候选"):
+            self.hand_over("T-01", to="M02")
+        result = self.hand_over("T-01")
+        self.assertEqual(result["candidates"], [])
+        self.assertIn("请用户决定", result["next"])
+        self.assertEqual(self.pairs(self.go()), [])
+        # The lost member can come back as a new pane, because nothing is in flight any more.
+        with batch.locked(self.root) as (root, data):
+            data["members"]["M01"]["times"]["launching"] = "2026-01-01T00:00:00+00:00"
+            batch.save(root, data)
+        self.run_cli("adopt", task="M01", missing=True, host=None)
+        self.run_cli("launch", task="M01", arg=[], interactive=False)
+        self.assertEqual(self.pairs(self.go()), [("T-01", "M01")])
+        self.deliver("T-01")
+        with self.assertRaisesRegex(ValueError, "尚未交回|仍存在"):
+            self.hand_over("T-01")
+
+    def test_shared_tab_outlives_its_first_member(self):
+        self.make_pool([task("T-01")], members=3, layout="shared", launch=False)
+
+        def launch(name):
+            self.rex.commands.clear()
+            self.run_cli("launch", task=name, arg=[], interactive=False)
+            return self.rex.commands[0]
+
+        with self.assertRaisesRegex(ValueError, "首位"):
+            launch("M02")
+        self.assertEqual(launch("M01")[0], "run")
+        self.assertIn("block:m1", launch("M02"))
+        self.lose("M01")
+        self.assertIn("block:m2", launch("M03"))
+        self.lose("M02")
+        self.lose("M03")
+        with batch.locked(self.root) as (root, data):
+            data["members"]["M02"]["times"]["launching"] = "2026-01-01T00:00:00+00:00"
+            batch.save(root, data)
+        self.run_cli("adopt", task="M02", missing=True, host=None)
+        self.assertEqual(launch("M02")[0], "run")
+
+    def test_receipt_found_at_the_last_moment_wins(self):
+        self.start()
+        self.reply("T-01")
+        self.lose("M01")
+        with self.assertRaises(ValueError):
+            self.hand_over("T-01")
+        self.assertEqual((self.task()["state"], self.task()["round"]), ("review", 1))
+
+    def test_rework_can_move_when_its_author_is_gone(self):
+        self.start()
+        self.deliver("T-01")
+        self.mark("T-01", "failed")
+        self.run_cli("revise", task="T-01", instruction="修复边界")
+        self.lose("M01")
+        self.assertIn("M01", str(self.go()["waiting"]["T-01"]))
+        self.assertEqual(self.hand_over("T-01")["round"], 2)
+        self.assertEqual(self.go()["dispatched"][0], {"task": "T-01", "member": "M02", "round": 2})
+        self.assertIn("修复边界", (self.folder()[0] / "task.md").read_text())
+
+
+class Changes(PoolCase):
+    def repo(self):
+        (self.project / ".gitignore").write_text("state\nignored\n")
+        for name in ("src/kept.py", "src/gone.py", "docs/a.md", "src/dirty.py"):
+            self.write(name, "旧")
+        run = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.project)]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+            subprocess.run([*run, *args], check=True, capture_output=True)
+        self.write("src/dirty.py", "投递前就有的改动")
+        return run
+
+    def record(self, ident="T-01"):
+        return changes.load(self.root, ident, self.task(ident))
+
+    def names(self, group):
+        return {os.path.relpath(p, self.project): k for p, k in group.items()}
+
+    def check(self, run=None):
+        self.make_pool([task("T-01", writes=["src"], reads=[]), task("T-02", writes=["web"], reads=[])])
+        self.go()
+        self.write("src/new\nname.py", "新")
+        self.write("src/kept.py", "改")
+        (self.project / "src/gone.py").unlink()
+        self.write("src/__pycache__/x.pyc", "噪音")
+        self.write("docs/a.md", "越界")
+        self.write("web/other.js", "另一名成员")
+        if run:
+            subprocess.run([*run, "add", "src/kept.py"], check=True)
+            subprocess.run([*run, "commit", "-qm", "y"], check=True, capture_output=True)
+        self.deliver("T-01")
+        found = self.record()
+        expected = {"src/new\nname.py": "added", "src/kept.py": "modified", "src/gone.py": "deleted"}
+        self.assertEqual(self.names(found["changed"]), expected)
+        self.assertEqual(self.names(found["outside"]), {"docs/a.md": "modified"})
+        self.assertEqual(self.names(found["other_members"]), {"web/other.js": "added"})
+        self.assertEqual(monitor.wait(self.root, 0)["outside_scope"], {"T-01": ["docs/a.md"]})
+        self.assertIn("新增 src/new?name.py", Path(self.run_cli("report")["report"]).read_text())
+
+    def test_git_project_including_a_commit_by_the_member(self):
+        self.check(self.repo())
+
+    def test_plain_folder(self):
+        for name in ("src/kept.py", "src/gone.py", "docs/a.md", "src/dirty.py"):
+            self.write(name, "旧")
+        with patch.object(batch, "BASE", self.outside()):
+            self.check()
+
+    def outside(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).resolve() / "state"
+
+    def test_unreadable_project_never_blocks_delivery(self):
+        self.make_pool([task("T-01")])
+        with patch.object(changes, "fingerprint", side_effect=ValueError("太大")):
+            self.assertEqual(len(self.go()["dispatched"]), 1)
+        self.deliver("T-01")
+        self.assertIn("太大", self.task()["changes"]["unknown"])
+        self.mark("T-01")
+
+    def test_edits_after_delivery_stop_review_and_acceptance(self):
+        self.repo()
+        self.make_pool([task("T-01", writes=["src"], reads=[]), task("T-02", review_of="T-01")])
+        self.go()
+        self.write("src/kept.py", "交付")
+        self.deliver("T-01")
+        self.write("src/kept.py", "又改了")
+        result = self.go()
+        self.assertIn("交付后文件又被改动", result["errors"]["T-02"])
+        self.assertFalse(result["dispatched"])
+        self.write("src/kept.py", "交付")
+        self.assertEqual(self.pairs(self.go()), [("T-02", "M02")])
+        self.assertIn("修改 src/kept.py", (self.folder("T-02")[0] / "task.md").read_text())
+        self.write("src/kept.py", "审查期间改动")
+        self.deliver("T-02")
+        with self.assertRaisesRegex(ValueError, "src/kept.py"):
+            self.mark("T-02")
+        self.write("src/kept.py", "交付")
+        self.mark("T-02")
+        self.write("src/kept.py", "验收前改动")
+        with self.assertRaisesRegex(ValueError, "src/kept.py"):
+            self.mark("T-01")
+
+    def test_second_round_still_covers_files_of_the_first(self):
+        self.repo()
+        self.make_pool([task("T-01", writes=["src"], reads=[])], members=1)
+        self.go()
+        self.write("src/kept.py", "一")
+        self.deliver("T-01", "failed")
+        self.run_cli("revise", task="T-01", instruction="补一个文件")
+        self.go()
+        self.write("src/more.py", "二")
+        self.deliver("T-01")
+        self.assertEqual(self.names(self.record()["changed"]), {"src/more.py": "added"})
+        self.write("src/kept.py", "偷偷改")
+        with self.assertRaisesRegex(ValueError, "src/kept.py"):
+            self.mark("T-01")
+
+
+class Integration(PoolCase):
+    def finish(self, *idents):
+        for ident in idents:
+            self.go()
+            self.deliver(ident)
+            self.mark(ident)
+
+    def test_failed_integration_reopens_only_what_it_names(self):
+        self.make_pool(
+            [
+                task("T-01", writes=["src"], reads=[]),
+                task("T-02", review_of="T-01"),
+                task("T-03", depends_on=["T-01"], writes=["tests"], reads=["src"]),
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "未验收"):
+            self.integrate("passed")
+        self.go()
+        self.deliver("T-01")
+        self.finish("T-02")
+        self.mark("T-01")
+        self.finish("T-03")
+        for args in (("failed",), ("passed", "T-01"), ("failed", "T-09")):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.integrate(*args)
+        with self.assertRaises(ValueError):
+            self.run_cli("revise", task="T-01", instruction="没有理由")
+        self.integrate("failed", "T-01")
+        self.assertIn("T-01", self.go()["next"])
+        with self.assertRaises(ValueError):
+            self.run_cli("revise", task="T-03", instruction="没被点名")
+        self.run_cli("revise", task="T-01", instruction="修复集成问题")
+        self.go()
+        self.deliver("T-01")
+        with self.assertRaisesRegex(ValueError, "交叉审查"):
+            self.mark("T-01")
+        self.run_cli("revise", task="T-02", instruction="复验")
+        self.finish("T-02")
+        self.mark("T-01")
+        report = self.run_cli("report")
+        self.assertIn("没有集成验收结论", str(report["gaps"]))
+        self.integrate("passed")
+        report = self.run_cli("report")
+        self.assertTrue(report["complete"], report["gaps"])
+        text = Path(report["report"]).read_text()
+        self.assertIn("未通过，涉及 T-01", text)
+        self.assertTrue(self.run_cli("archive", note="完成")["integration"]["current"])
+
+    def test_reopened_tasks_on_the_same_files_do_not_wait_for_each_other(self):
+        same = {"writes": ["src"], "reads": []}
+        self.make_pool([task("T-01", **same), task("T-02", **same)])
+        self.finish("T-01", "T-02")
+        self.integrate("failed", "T-01", "T-02")
+        for ident in ("T-01", "T-02"):
+            self.run_cli("revise", task=ident, instruction="修复")
+        self.finish("T-01", "T-02")
+        self.assertEqual(self.go()["progress"]["accepted"], 2)
+
+    def test_queued_rework_keeps_its_files_reserved(self):
+        same = {"writes": ["src"], "reads": []}
+        self.make_pool([task("T-01", **same), task("T-02", **same)])
+        self.go()
+        self.deliver("T-01")
+        self.mark("T-01", "failed")
+        self.run_cli("revise", task="T-01", instruction="修复")
+        self.work("M01")
+        result = self.go()
+        self.assertEqual(self.pairs(result), [])
+        self.assertIn("写入范围重叠", str(result["waiting"]["T-02"]))
 
 
 if __name__ == "__main__":

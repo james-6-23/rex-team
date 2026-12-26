@@ -1,11 +1,12 @@
 """Shared work for a fixed team: dependencies, write conflicts and who takes the next ticket."""
 
 import os
-from pathlib import Path
 
 import batch
+import changes
 import monitor
-from batch import MEMBER_ID, PANE_FIELDS, TASK_ID, one_line, require
+from batch import MEMBER_ID, PANE_FIELDS, TASK_ID, now, one_line, require
+from changes import within
 
 FIELDS = ("id", "depends_on", "eligible_members", "reads", "writes", "review_of")
 ACTIVE = ("prepared", *monitor.DELIVERED)
@@ -83,12 +84,6 @@ def locate(project, value):
     return path
 
 
-def within(path, parent):
-    # Default macOS volumes ignore case. Treating names as equal can only cost some parallelism.
-    path, parent = Path(path.casefold()), Path(parent.casefold())
-    return path == parent or parent in path.parents
-
-
 def overlap(a, b):
     return next((x for x in a for y in b if within(x, y) or within(y, x)), None)
 
@@ -161,7 +156,7 @@ def conflict(task, other):
     clash = overlap(scope(task, "writes"), scope(other, "writes"))
     if clash:
         return f"写入范围重叠 {clash}"
-    if other["state"] in UNSETTLED:
+    if other["state"] not in ACTIVE and (other["state"] != "planned" or other["history"]):
         return None
     clash = overlap(scope(task, "writes"), scope(other, "reads")) or overlap(
         scope(task, "reads"), scope(other, "writes")
@@ -207,17 +202,21 @@ def blockers(data, ident):
     if found:
         return found  # Conflicts only matter once the inputs exist.
     for name, other in tasks.items():
-        if name != ident and other["state"] in (*ACTIVE, *UNSETTLED):
+        # Rework that hasn't gone out yet still owns the files it is about to repair.
+        queued = other["state"] == "planned" and other["history"] and ident not in before(data, name)
+        if queued and task["history"] and list(tasks).index(name) > list(tasks).index(ident):
+            queued = False
+        if name != ident and (other["state"] in (*ACTIVE, *UNSETTLED) or queued):
             reason = conflict(task, other)
             if reason:
                 found.append(("conflict", f"与 {name} 冲突，{reason}"))
     return found
 
 
-def candidates(data, ident):
-    """Members allowed to take a task, whether or not they are free."""
+def candidates(data, ident, free=False):
+    """Members allowed to take a task, busy or not. free also looks past the usual owner."""
     task = data["tasks"][ident]
-    if task.get("pinned"):
+    if task.get("pinned") and not free:
         return [task["pinned"]]
     able = task["eligible_members"]
     if task.get("review_of"):
@@ -286,6 +285,9 @@ def assign(data, views):
 def version(root, ident, task):
     """Pin the exact delivery that later work builds on."""
     monitor.collect(root, ident, dict(task))
+    if task["state"] == "review":
+        moved = changes.drift(root, ident, task)
+        require(not moved, f"{ident} 交付后文件又被改动 {moved[:10]}，恢复原样，或开新轮次重新交付")
     return {"round": task["round"], "sha256": task["receipt"]["sha256"]}
 
 
@@ -311,8 +313,20 @@ def context(root, data, ident):
         reply = batch.round_dir(root, name, target) / "reply.md"
         lines.append(
             f"审查对象为 {name}/r{target['round']}，由 {target['member']} 完成，回执 {reply}。"
+            f"本轮改动为 {changes.outline(root, name, target, target['project'])}。"
             "只读审查，逐项列出触发条件、文件位置、影响和复现依据。发现缺陷仍写 done。"
         )
+    if task["history"]:
+        last = task["history"][-1]
+        folder = batch.round_dir(root, ident, last)
+        if last["state"] == "handed_over":
+            lines.append(
+                f"上一轮由 {last['member']} 执行，中途退出，原因为 {last['note']}。"
+                f"可能留下未完成的改动，{changes.outline(root, ident, last, task['project'])}。"
+                f"先核对现状再继续，不要当作已完成。上一轮目录 {folder} 只读。"
+            )
+        else:
+            lines.append(f"上一轮由 {last['member']} 完成，目录 {folder} 只读。")
     return "\n".join(lines)
 
 
@@ -356,3 +370,73 @@ def release(root, data, ident):
         task.pop(field, None)
     task["state"] = "planned"
     batch.save(root, data)
+
+
+def transfer(root, data, ident, note, to):
+    """Close an unfinished round whose member is confirmed gone, and queue a fresh one."""
+    note, task = one_line(note), data["tasks"][ident]
+    waiting = task["state"] == "planned" and task.get("pinned")
+    old = task.get("member") or task.get("pinned")
+    if to:
+        require(to in data["members"] and to != old, f"替补成员无效 {to}")
+        require(
+            to in candidates(data, ident, free=True), f"{to} 不在用户认可的候选成员中，或不能审查自己的改动"
+        )
+    if not waiting:
+        require(task["state"] in monitor.DELIVERED, "只交接已投递、尚未交回的任务")
+        changes.finish(root, data, ident)
+        folder = batch.round_dir(root, ident, task)
+        left = [n for n in ("ack.json", "progress.json", "reply.tmp") if os.path.lexists(folder / n)]
+        past = {k: task.pop(k) for k in batch.ROUND_FIELDS if k in task}
+        past.update({k: task.pop(k) for k in PANE_FIELDS if k in task})
+        at = now().isoformat(timespec="seconds")
+        past.update(handover={"at": at, "was": past["state"], "left": left}, state="handed_over", note=note)
+        task["history"].append(past)
+        task.update(state="planned", round=len(task["history"]) + 1)
+        if past.get("followup"):
+            task["followup"] = past["followup"]
+    task.pop("pinned", None)
+    if to:
+        task["pinned"] = to
+    batch.save(root, data)
+    others = [m for m in candidates(data, ident) if m != old]
+    return {
+        "task": ident,
+        "round": task["round"],
+        "from": old,
+        "candidates": others,
+        "next": "用 schedule --apply 交给替补"
+        if others
+        else f"没有其他候选成员。重新启动 {old}，或请用户决定",
+    }
+
+
+def integration(data):
+    """The latest integration result and whether it still describes the current versions."""
+    if not data.get("integration"):
+        return None
+    last = data["integration"][-1]
+    fresh = last["versions"] == {i: t["round"] for i, t in data["tasks"].items() if t["state"] != "dropped"}
+    settled = all(t["state"] in SETTLED for t in data["tasks"].values())
+    return {**last, "current": fresh and settled}
+
+
+def integrate(root, data, result, note, affected):
+    """Record the host's own check of the whole. Accepting every part doesn't imply it."""
+    note = one_line(note)
+    open_tasks = [i for i, t in data["tasks"].items() if t["state"] not in SETTLED]
+    require(not open_tasks, f"还有未验收的任务 {open_tasks}")
+    unknown = [i for i in affected if data["tasks"].get(i, {}).get("state") != "accepted"]
+    require(not unknown, f"受影响任务必须是已验收的任务 {unknown}")
+    require((result == "failed") == bool(affected), "失败时用任务编号列出受影响的任务，通过时不列")
+    versions = {i: t["round"] for i, t in data["tasks"].items() if t["state"] == "accepted"}
+    require(versions, "没有已验收的任务")
+    entry = {"at": now().isoformat(timespec="seconds"), "result": result, "note": note}
+    entry.update(affected=affected, versions=versions)
+    data.setdefault("integration", []).append(entry)
+    batch.save(root, data)
+    return {
+        "batch": str(root),
+        "integration": integration(data),
+        "next": "用 revise 重新打开受影响的任务，修复后重新集成" if affected else "可以 report 和 archive",
+    }

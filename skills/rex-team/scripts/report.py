@@ -1,6 +1,7 @@
 """Summaries and archive records. Neither deletes files nor touches terminals."""
 
 import batch
+import changes
 import live
 import monitor
 import pool
@@ -20,6 +21,7 @@ LABELS = {
     "blocked": "受阻",
     "accepted": "已验收",
     "dropped": "已放弃",
+    "handed_over": "已交接",
 }
 
 
@@ -66,6 +68,14 @@ def markdown(root, data, errors):
             if item.get("followup"):
                 body.append(f"  - 追问  {item['followup']}")
             body.append(f"  - 结论  {line or '无'}")
+            if "changes" in item:
+                outline = changes.outline(root, ident, item, task["project"])
+                body.append(f"  - 改动  {outline}")
+                if item["changes"].get("outside"):
+                    text = "、".join(item["changes"]["outside"])
+                    problems.append(f"{ident} 第 {item['round']} 轮期间有声明范围外的改动  {text}")
+            if item.get("handover"):
+                problems.append(f"{ident} 第 {item['round']} 轮由 {item['member']} 中途交接  {item['note']}")
             if item.get("note"):
                 body.append(f"  - 主持人记录  {item['note']}")
             if "ticket" in item:
@@ -98,6 +108,22 @@ def markdown(root, data, errors):
     ]
     if data.get("archived"):
         lines.append(f"- 归档  {data['archived']['at']}  {data['archived']['note']}")
+    if "members" in data:
+        lines += ["", "## 集成验收", ""]
+        for entry in data.get("integration", []):
+            outcome = (
+                "通过" if entry["result"] == "passed" else f"未通过，涉及 {'、'.join(entry['affected'])}"
+            )
+            lines.append(f"- {entry['at']}  {outcome}  {entry['note']}")
+        last = pool.integration(data)
+        if not last or not last["current"]:
+            gaps.append("当前版本还没有集成验收结论")
+        elif last["result"] == "failed":
+            gaps.append("集成验收未通过")
+        if not last:
+            lines.append("未登记")
+        elif not last["current"]:
+            lines.append("- 上述结论对应旧版本，任务有更新后需重新验收")
     lines += ["", "## 未决项", ""] + ([f"- {g}" for g in gaps] or ["无"])
     lines += ["", "## 异常", ""] + ([f"- {p}" for p in problems] or ["无"])
     if panes:
@@ -135,7 +161,9 @@ def archive(directory, note):
             require(not left, f"仍有运行中或待审任务，请先处理 {left}")
             data["archived"] = {"at": now().isoformat(timespec="seconds"), "note": note}
             batch.save(root, data)
+        extra = {"integration": pool.integration(data)} if "members" in data else {}
         return {
+            **extra,
             "batch": str(root),
             "archived": data["archived"],
             "already": again,

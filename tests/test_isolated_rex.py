@@ -36,6 +36,7 @@ while True:
         report("blocked:kind=permission")
         time.sleep(60)
     if mode == "exit":
+        Path("half.txt").write_text("unfinished")
         time.sleep(3)
         sys.exit(3)
     if mode == "slow":
@@ -342,6 +343,45 @@ class IsolatedRex(unittest.TestCase):
         self.assertEqual(len(self.panes()), 3)
         for name in ("M01", "M02"):
             self.cli("close", root, name, "--released")
+        self.assertEqual(self.panes(), {self.host})
+
+    def test_replacement_finishes_the_work_of_a_member_that_exited(self):
+        project = self.root / "project"
+        project.mkdir()
+        plan = {
+            "mode": "dispatch",
+            "layout": "tabs",
+            "goal": "替补",
+            "inputs": "仅模拟",
+            "deadline": "测试结束",
+            "source": "fixture",
+            "members": [{"agent": "teamfixture"}] * 2,
+            "tasks": [
+                {"goal": "接手", "scope": "仅模拟", "acceptance": "有回执", "writes": ["."], "reads": []}
+            ],
+        }
+        flags = ("-S", self.addr, "-s", self.session, "-b", self.host, "--project", str(project))
+        root = self.cli("create", *flags, plan=plan)["batch"]
+        self.cli("launch", root, "M01", "--arg=exit")
+        self.cli("probe", root, "M01", "--timeout", "3")
+        self.assertEqual(self.cli("schedule", root, "--apply")["dispatched"][0]["member"], "M01")
+        self.cli("handover", root, "T-01", "--note", "过早交接", code=2)
+        result = self.cli("watch", root, "--timeout", "12", code=1)
+        self.assertEqual(result["alerts"]["T-01"][0]["code"], "gone")
+        self.assertEqual(self.cli("resume", root)["tasks"]["T-01"]["action"], "handover")
+        # Nobody has measured this CLI, so its pane closing proves nothing by itself.
+        self.assertIn("--stopped", self.cli("handover", root, "T-01", "--note", "x", code=2)["error"])
+        moved = self.cli("handover", root, "T-01", "--note", "进程已退出", "--stopped")
+        self.assertEqual((moved["from"], moved["candidates"]), ("M01", ["M02"]))
+        self.cli("launch", root, "M02")
+        self.cli("probe", root, "M02", "--timeout", "3")
+        self.assertEqual(self.cli("schedule", root, "--apply")["dispatched"][0]["round"], 2)
+        self.assertIn("half.txt", (Path(root) / "members/M02/T-01/r2/task.md").read_text())
+        self.assertEqual(self.cli("watch", root, "--timeout", "12")["reason"], "complete")
+        self.cli("mark", root, "T-01", "accepted", "--note", "已核实")
+        self.cli("integrate", root, "--result", "passed", "--note", "仅模拟")
+        self.assertTrue(self.cli("report", root)["complete"])
+        self.cli("close", root, "M02", "--released")
         self.assertEqual(self.panes(), {self.host})
 
     def reviewed(self, path, ident):

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import batch
+import changes
 import live
 import monitor
 import pool
@@ -39,6 +40,8 @@ def arguments():
         ("status", "收取回执，刷新索引"),
         ("wait", "限时等待指定任务的回执，默认全部"),
         ("watch", "等待回执，成员受阻或退出时提前返回"),
+        ("handover", "成员确认退出后，把未完成的任务交给替补"),
+        ("integrate", "登记主持人对整批结果的集成验收"),
         ("mark", "记录接单、待收或人工验收结论"),
         ("revise", "创建下一轮工单，不覆盖前轮"),
         ("close", "交付后关闭已确认可收回的终端"),
@@ -56,7 +59,9 @@ def arguments():
         else:
             p.add_argument("batch", type=Path)
             if name not in ("status", "resume", "report", "archive", "schedule"):
-                p.add_argument("task", nargs={"wait": "*", "watch": "*", "adopt": "?"}.get(name))
+                p.add_argument(
+                    "task", nargs={"wait": "*", "watch": "*", "integrate": "*", "adopt": "?"}.get(name)
+                )
         if name in ("create", "list"):
             p.add_argument("--project", type=Path, default=Path.cwd())
         if name == "status":
@@ -85,6 +90,13 @@ def arguments():
         if name == "mark":
             p.add_argument("state", choices=("received", "pending", "accepted", "failed", "dropped"))
             p.add_argument("--note", required=True)
+        if name == "handover":
+            p.add_argument("--note", required=True, help="退出原因和核对结果")
+            p.add_argument("--to", help="指定替补成员，默认由 schedule 选")
+            p.add_argument("--stopped", action="store_true", help="用户已确认原成员的后台会话停止")
+        if name == "integrate":
+            p.add_argument("--result", required=True, choices=("passed", "failed"))
+            p.add_argument("--note", required=True, help="检查命令和结果")
         if name == "revise":
             p.add_argument("--instruction", required=True)
         if name == "close":
@@ -187,6 +199,9 @@ def execute(args):
     if command == "probe":
         return probe_until_ready(args)
     with batch.locked(args.batch) as (root, data):
+        if command == "integrate":
+            require("members" in data and not data.get("archived"), "只登记未归档的成员池批次")
+            return pool.integrate(root, data, args.result, args.note, args.task)
         ident = args.task
         require(command == "close" or not data.get("archived"), "批次已归档，只能查询、报告或关闭终端")
         if ident in data.get("members", {}):
@@ -198,7 +213,7 @@ def execute(args):
         require(ident in data["tasks"], f"批次中没有任务 {ident}")
         task = data["tasks"][ident]
         before = copy.deepcopy(task)
-        monitor.collect(root, ident, task)
+        monitor.receive(root, data, ident)
         if task != before:
             batch.save(root, data)
         if command == "mark":
@@ -216,12 +231,27 @@ def execute(args):
             )
             owed = pool.outstanding(data, ident) if args.state == "accepted" else []
             require(not owed, f"先完成对当前版本的交叉审查 {owed}")
+            if args.state == "accepted":
+                # What gets accepted must be what was handed in and, for a review, what was read.
+                for name in filter(None, (ident, task.get("review_of"))):
+                    target = data["tasks"][name]
+                    if name == ident or target["round"] == task["reviewed"]["round"]:
+                        moved = changes.drift(root, name, target)
+                        require(not moved, f"{name} 交付后文件又被改动 {moved[:10]}，恢复原样或重新交付")
             task.update(state=args.state, note=batch.one_line(args.note))
             if args.state != "pending" and args.state not in task.get("times", {}):
                 batch.stamp(task, args.state)
             batch.save(root, data)
         elif command == "revise":
             batch.revise(root, data, ident, args.instruction)
+        elif command == "handover":
+            rex = terminal.Rex(data["server"], data["session"])
+            require("members" in data, "固定分工的批次没有替补，请用户决定")
+            owner = task.get("member") or task.get("pinned")
+            require(owner, "任务尚未分配，直接用 schedule")
+            pane = task if task.get("block") else data["members"][owner]
+            terminal.confirm_stopped(rex, data, pane, owner, args.stopped)
+            return pool.transfer(root, data, ident, args.note, args.to)
         else:
             rex = terminal.Rex(data["server"], data["session"])
             if command == "launch":

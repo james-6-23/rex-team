@@ -3,6 +3,7 @@
 import time
 
 import batch
+import changes
 import live
 import monitor
 import pool
@@ -34,7 +35,12 @@ def advice(data, ready, applied, views, waiting):
     if ready and not applied:
         return "核对后加 --apply 投递"
     if all(s in pool.SETTLED for s in states.values()):
-        return "全部任务已结束，按批次目标做集成检查"
+        last = pool.integration(data)
+        if not last or not last["current"]:
+            return "全部任务已结束，按批次目标做集成检查，再用 integrate 登记结论"
+        if last["result"] == "failed":
+            return f"集成未通过，用 revise 重新打开受影响的任务 {last['affected']}"
+        return "集成已通过，可以 report 和 archive"
     if owed:
         return f"被审任务已交回新版本，用 revise 让 {owed} 重新审查"
     if any(s in monitor.DELIVERED for s in states.values()):
@@ -65,14 +71,15 @@ def hand_over(root, data, views):
             pool.allocate(root, data, item["task"], item["member"])
         except (ValueError, OSError) as exc:
             errors[item["task"]] = str(exc)
-            break
     return released, errors
 
 
 def dispatch(rex, root, data, ident, checked=None):
     pool.verify(root, data, ident)
-    result = terminal.dispatch(rex, root, data, ident, checked)
     task = data["tasks"][ident]
+    if task.get("member") and task["state"] == "prepared":
+        changes.begin(root, ident, task)
+    result = terminal.dispatch(rex, root, data, ident, checked)
     if task.get("member"):
         data["members"][task["member"]].setdefault("pid", task["pid"])
         batch.save(root, data)

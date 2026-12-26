@@ -2,11 +2,13 @@
 
 import copy
 import json
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from batch import locked, now, one_line, read_file, require, save, stamp, verify_ticket, when
+import changes
+from batch import locked, now, one_line, read_file, require, round_dir, save, stamp, verify_ticket, when
 
 DELIVERED = ("sending", "sent", "received", "pending")
 STAGE, SUMMARY = 40, 200
@@ -88,6 +90,22 @@ def collect(root, ident, task):
     return ignored
 
 
+def receive(root, data, ident):
+    """Collect one task and, for a pool, note what its round changed the moment it is delivered."""
+    task = data["tasks"][ident]
+    waiting = "receipt" not in task
+    ignored = collect(root, ident, task)
+    if waiting and "receipt" in task and task.get("member"):
+        changes.finish(root, data, ident)
+    for item in task["history"]:
+        late = round_dir(root, ident, item) / "reply.md"
+        if item["state"] == "handed_over" and os.path.lexists(late):
+            ignored.append(
+                f"{ident}/r{item['round']} 交接后才收到回执，只归入原轮，不算交付，请核实原成员已停止 {late}"
+            )
+    return ignored
+
+
 def summary(root, data):
     return {
         "batch": str(root),
@@ -108,7 +126,7 @@ def scan(directory, selected=None, force=False):
             task = tasks[ident]
             before = copy.deepcopy(task)
             try:
-                notes = collect(root, ident, task)
+                notes = receive(root, data, ident)
             except (OSError, ValueError) as exc:
                 # One broken receipt should not hide progress made by other members.
                 errors[ident] = str(exc)
@@ -123,6 +141,14 @@ def scan(directory, selected=None, force=False):
         result = dict(summary(root, data), pending=pending, errors=errors)
         if ignored:
             result["ignored"] = ignored
+        # Files nobody declared may be a member out of bounds or the user's own edit.
+        outside = {
+            i: t["changes"]["outside"]
+            for i, t in tasks.items()
+            if t["state"] in ("review", "failed", "blocked") and t.get("changes", {}).get("outside")
+        }
+        if outside:
+            result["outside_scope"] = outside
         return data, result
 
 

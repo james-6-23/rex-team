@@ -199,11 +199,10 @@ def plan_task(root, data, ident, view, panes):
         if any(p.get("label") == label for p in panes):
             risks.append(f"已有同名终端 {label}")
             return answer("inspect", "记录为未启动但现场已有同名终端，人工核对")
-        first = next((t for t in data["tasks"].values() if not t["reuse"]), None)
         anchor = data["host"] if data["layout"] == "here" else None
-        if data["layout"] == "shared" and task is not first:
-            anchor = first.get("block")
-            if not anchor:
+        if data["layout"] == "shared" and not task["reuse"]:
+            anchor, first = terminal.shared_anchor(data, task, [p["block_id"] for p in panes])
+            if not (anchor or first):
                 return answer("wait", "先启动同一 tab 的首位成员")
         if anchor and not task["reuse"] and all(p["block_id"] != anchor for p in panes):
             risks.append(f"分屏所依附的终端 {anchor} 已不存在")
@@ -231,6 +230,8 @@ def plan_task(root, data, ident, view, panes):
             if name == "gone" and task["created"] and task["round"] == 1:
                 return answer("reset", "从未投递且终端已不存在。确认后退回待启动", "adopt --missing")
             return answer("inspect", "成员现场已变化，不要投递，请用户决定")
+        if "members" in data and name == "gone":
+            return answer("handover", "成员已退出且没有回执。核对残留改动后用 handover 交给替补，旧轮保留")
         return answer("inspect", "工单已投递但成员现场已变化。保留原轮等待可能的迟到回执，请用户决定后续")
     if name == "unreachable":
         return answer("wait", "Rex 不可达，回执仍可用 status 收取，其他操作等恢复连接")
@@ -277,7 +278,10 @@ def plan_member(root, data, name, view, panes):
     elif found:
         action, advice = "keep", "成员仍在，不要重新启动"
     elif busy and data["tasks"][busy]["state"] != "prepared":
-        action, advice = "inspect", f"终端已不存在，但 {busy} 已投递。冻结相关写入，请用户决定"
+        action, advice = (
+            "inspect",
+            f"终端已不存在，但 {busy} 已投递，相关写入已冻结。先核对并 handover {busy}，再处理该成员",
+        )
     elif busy:
         action, advice = "schedule", f"先用 schedule --apply 收回未投递的 {busy}，再重新启动成员"
     elif member["reuse"]:
@@ -330,6 +334,7 @@ def resume(directory):
         seen = live.observe_all(data, root, list(data["members"]))
         result["members"] = {m: plan_member(root, data, m, seen[m], panes) for m in data["members"]}
         result["waiting"] = pool.assign(data, seen)[1]
+        result["integration"] = pool.integration(data)
     if data.get("archived"):
         result["archived"] = data["archived"]
     if data["mode"] == "discussion":

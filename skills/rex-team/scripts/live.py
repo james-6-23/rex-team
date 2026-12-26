@@ -168,6 +168,8 @@ def describe(data, ident, view):
     row["elapsed_seconds"] = elapsed(task, now())
     row["times"] = task.get("times") or None
     row["progress"] = task.get("progress")
+    if task.get("changes"):
+        row["changes"] = task["changes"]
     row["alerts"] = alerts_for(data, task, view)
     return row
 

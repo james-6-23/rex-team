@@ -74,6 +74,25 @@ python3 "$RT" schedule "$B" --apply
 
 循环为 watch、复核、mark、再 schedule --apply，按返回的 next 继续。released 是分配后没发出就收回的工单。已停在 sending 的工单按「中断或异常」处理，schedule 不会重发。mark 和 revise 用任务编号，launch、probe、adopt、close 用成员编号。成员的任务全部验收或放弃后才能 close。
 
+### 替补交接
+
+```sh
+python3 "$RT" handover "$B" T-02 --note "退出原因和核对结果"
+```
+
+用于成员已退出、工单已投递但没有回执的任务，也用于原作者已退出的返工任务。终端还在就会拒绝，请用户核实并关闭。通过后旧轮记为 handed_over，新轮由 schedule 派给候选成员，也可用 --to 指定。
+
+关掉终端不一定能让成员停下。Codex 和 OpenCode 默认把工作交给共享后台服务，实测关终端后仍会继续写文件。成员池启动它们时会自动加 --no-daemon 和 --standalone，使其随终端结束。本机版本不支持该参数、复用的终端或未实测的 CLI 无法保证这一点，handover 会拒绝。此时请用户在该 CLI 里确认会话已停止，再加 --stopped，不要自行假定。交接后仍收到旧轮回执，说明原成员可能还在工作，先暂停相关写入并核实。
+
+### 集成验收
+
+```sh
+python3 "$RT" integrate "$B" --result passed --note "检查命令和结果"
+python3 "$RT" integrate "$B" T-02 --result failed --note "失败现象"
+```
+
+全部任务验收或放弃后才能登记。失败时列出受影响的已验收任务，只有这些任务能用 revise 重新打开。任务有新版本后旧结论自动过期。缺少当前版本的通过结论时，report 不算完整。
+
 ## 启动与投递
 
 ```sh
@@ -153,10 +172,11 @@ list 按项目路径和主机筛选，远程主机加 -S。unfinished 有多个�
 | dialog | 弹窗交给用户处理，之后继续原轮 |
 | wait / retry | 连接恢复或前置成员启动后再处理 / 重新执行 resume |
 | inspect | 有歧义或身份、文件异常，保留现场交用户决定 |
+| handover | 成员已退出且没有回执，核对残留改动后 handover |
 | skip | 已验收、已放弃或已关闭，不再派发 |
 | schedule / keep | 成员池由 schedule 继续安排 / 成员仍在，不要重新启动 |
 
-任何情况都不要重发正文。终端已消失但工单已投递的任务不能重启，先等可能的迟到回执。原主持人终端由 host 字段记录，不要把当前焦点当成原主持人。换人主持且需要登记新终端时，用 `adopt "$B" --host "$HOST_BLOCK"`，原记录会保留。身份冲突、改稿或目录异常时保留证据并停止该项。所有人工 REX 操作显式指定会话、完整 block 和对应主机。
+任何情况都不要重发正文。终端已消失但工单已投递的任务不能重启，先等可能的迟到回执。Codex 和 OpenCode 关掉终端后可能仍在后台工作。原主持人终端由 host 字段记录，不要把当前焦点当成原主持人。换人主持且需要登记新终端时，用 `adopt "$B" --host "$HOST_BLOCK"`，原记录会保留。身份冲突、改稿或目录异常时保留证据并停止该项。所有人工 REX 操作显式指定会话、完整 block 和对应主机。
 
 官方参考见 [CLI 与定位](https://www.superlogical.com/rex/docs/automate/cli)、[命令参数](https://www.superlogical.com/rex/docs/reference/cli)、[终端方法](https://www.superlogical.com/rex/docs/reference/lua) 和 [程序状态协议](https://www.superlogical.com/rex/docs/build/program-status)。具体能力以目标 CLI 的 --help 和服务端 api describe 为准。
 

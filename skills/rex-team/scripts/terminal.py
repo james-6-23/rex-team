@@ -118,8 +118,39 @@ class Rex:
         return result
 
 
+# Measured by closing the pane in the middle of a task. These stop with it.
+ENDS_WITH_PANE = ("claude", "agy", "pi", "grok")
+# These hand the work to a shared background service and carry on, unless told to run privately.
+# The second item lists options that pick another server and so rule the flag out.
+PRIVATE = {"codex": ("--no-daemon", ("--remote",)), "opencode": ("--standalone", ("--server",))}
+
+
+def private_flag(agent, cli_args, remote):
+    """The option that ties a member's work to its pane, when this version has one."""
+    flag, rivals = PRIVATE.get(agent, (None, ()))
+    if not flag or remote or any(a.split("=")[0] in rivals for a in cli_args):
+        return None
+    if flag in cli_args:
+        return flag
+    try:
+        done = subprocess.run(
+            [agent, "--help"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return flag if re.search(rf"(?<!\S){flag}\b", done.stdout + done.stderr) else None
+
+
 def pane_label(root, ident):
     return f"{root.name}-{ident.replace('/', '-')}"
+
+
+def shared_anchor(data, task, existing):
+    """Pane to split beside, and whether a new tab is fine because no teammate is left in one."""
+    mates = [t for t in holders(data).values() if not t["reuse"]]
+    alive = [t["block"] for t in mates if t is not task and t.get("block") in existing]
+    started = any(t.get("block") or t.get("abandoned") for t in mates)
+    return (alive[0] if alive else None), task is mates[0] or started
 
 
 def launch(rex, root, data, ident, cli_args, interactive):
@@ -139,10 +170,8 @@ def launch(rex, root, data, ident, cli_args, interactive):
         if data["layout"] == "here":
             anchor = data["host"]
         elif data["layout"] == "shared":
-            first = next(t for t in holders(data).values() if not t["reuse"])
-            if task is not first:
-                anchor = first.get("block")
-                require(anchor, "请先创建新 tab 的首位成员")
+            anchor, first = shared_anchor(data, task, existing)
+            require(anchor or first, "请先创建新 tab 的首位成员")
         args = ["split" if anchor else "run", "-s", rex.session]
         if anchor:
             rex.target(anchor)
@@ -153,6 +182,12 @@ def launch(rex, root, data, ident, cli_args, interactive):
         if task["agent"] in ("codex", "agy"):
             # Later rounds, and later tasks of a pool member, stay inside this one folder.
             args += ["--add-dir", str(root / "members" / ident if "members" in data else root / ident)]
+        if "members" in data:
+            # A replacement is only safe if closing the pane really stops the member.
+            flag = private_flag(task["agent"], cli_args, data["server"])
+            task["attached"] = bool(flag) or task["agent"] in ENDS_WITH_PANE
+            if flag and flag not in cli_args:
+                args.append(flag)
         # The client may time out after the server already created the pane.
         task.update(state="launching", label=label)
         stamp(task, "launching")
@@ -205,7 +240,7 @@ def adopt(rex, root, data, ident, missing):
         require(not found, f"终端仍存在，不能重新启动 {found}")
         if task.get("block"):
             task.setdefault("abandoned", []).append(task["block"])
-        for field in ("block", "created", "window", "pid", "label", "ticket"):
+        for field in ("block", "created", "window", "pid", "label", "ticket", "attached"):
             task.pop(field, None)
         task.update(state="planned", trust_actions=[])
         save(root, data)
@@ -220,6 +255,28 @@ def adopt(rex, root, data, ident, missing):
     identity(rex, {**task, "window": rex.target(task["block"])["window_id"]})
     task["state"] = "binding"
     return bind(rex, root, data, ident)
+
+
+def confirm_stopped(rex, data, item, member, vouched):
+    """Refuse unless the pane is gone everywhere and nothing can still be working behind it."""
+    require(item.get("block"), "没有登记过终端")
+    found = [b for b in rex.everywhere() if b["block_id"] == item["block"]]
+    require(not found, "成员终端仍存在，不能确认已停止。请用户核实并关闭后再交接", "alive")
+    if vouched:
+        return
+    require(
+        data["members"][member].get("attached"),
+        f"{item['agent']} 关闭终端后可能仍在后台工作。请用户确认其后台会话已停止，再加 --stopped",
+    )
+    if data["server"] or not item.get("pid"):
+        return
+    try:
+        os.kill(item["pid"], 0)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        pass
+    raise ValueError(f"成员进程 {item['pid']} 仍在运行，稍后重试，或由用户确认已停止后加 --stopped")
 
 
 def matches(fg, agent):
