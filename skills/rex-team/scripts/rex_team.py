@@ -13,10 +13,14 @@ from pathlib import Path
 import batch
 import live
 import monitor
+import pool
 import recover
 import report
+import schedule
 import terminal
 from batch import require
+
+SETTLE = 2
 
 
 def arguments():
@@ -30,6 +34,7 @@ def arguments():
         ("launch", "新建或绑定终端，生成工单"),
         ("adopt", "补登记创建中断的终端，或登记接手的主持人"),
         ("probe", "检查前台进程、状态和输入框"),
+        ("schedule", "列出成员池可派任务和等待原因，加 --apply 才投递"),
         ("dispatch", "仅投递一次已准备的工单"),
         ("status", "收取回执，刷新索引"),
         ("wait", "限时等待指定任务的回执，默认全部"),
@@ -50,7 +55,7 @@ def arguments():
             p.add_argument("--all", action="store_true", help="包含已归档批次和全部旧版批次")
         else:
             p.add_argument("batch", type=Path)
-            if name not in ("status", "resume", "report", "archive"):
+            if name not in ("status", "resume", "report", "archive", "schedule"):
                 p.add_argument("task", nargs={"wait": "*", "watch": "*", "adopt": "?"}.get(name))
         if name in ("create", "list"):
             p.add_argument("--project", type=Path, default=Path.cwd())
@@ -62,6 +67,9 @@ def arguments():
         if name == "adopt":
             p.add_argument("--missing", action="store_true", help="确认终端不存在，退回待启动")
             p.add_argument("--host", help="登记接手主持人的完整 block ID，保留原记录")
+        if name == "schedule":
+            p.add_argument("--apply", action="store_true", help="登记分配并投递，每轮最多一次")
+            p.add_argument("--timeout", type=float, default=15, help="等成员收尾、回到空闲的秒数")
         if name == "archive":
             p.add_argument("--note", required=True, help="归档结论")
         if name == "launch":
@@ -75,7 +83,7 @@ def arguments():
         if name in ("dispatch", "close"):
             p.add_argument("--checked", help="主持人已核实特殊空输入框的画面指纹")
         if name == "mark":
-            p.add_argument("state", choices=("received", "pending", "accepted", "failed"))
+            p.add_argument("state", choices=("received", "pending", "accepted", "failed", "dropped"))
             p.add_argument("--note", required=True)
         if name == "revise":
             p.add_argument("--instruction", required=True)
@@ -93,11 +101,20 @@ def probe_until_ready(args):
     # Don't hold the batch lock while a slow CLI starts. Other members can proceed.
     require(0 <= args.timeout < float("inf"), "超时参数无效")
     end = time.monotonic() + args.timeout
-    rex = None
+    rex = calm = None
     while True:
         with batch.locked(args.batch) as (root, data):
             rex = rex or terminal.Rex(data["server"], data["session"])
             result = terminal.probe(rex, root, data, args.task, not args.no_trust, args.show)
+        if result["state"] == "ready" and not result["reported"]:
+            # Codex shows an empty prompt for a moment before its trust dialog. Without a status
+            # report to go by, believe the prompt only once it has stayed for a while.
+            calm = calm or time.monotonic()
+            if time.monotonic() - calm < SETTLE:
+                time.sleep(0.5)
+                continue
+        else:
+            calm = None
         if result["state"] != "starting" or time.monotonic() >= end:
             return result
         time.sleep(min(0.5, max(0, end - time.monotonic())))
@@ -111,7 +128,7 @@ def interrupted(number, _):
 def take_over(rex, root, data, host):
     """Register a new host pane. The old identity stays on record."""
     rex.target(host)
-    require(all(t.get("block") != host for t in data["tasks"].values()), "成员终端不能当主持人")
+    require(all(t.get("block") != host for t in batch.holders(data).values()), "成员终端不能当主持人")
     if host != data["host"]:
         old = {"host": data["host"], "until": batch.now().isoformat(timespec="seconds")}
         data.setdefault("previous_hosts", []).append(old)
@@ -150,23 +167,35 @@ def execute(args):
             return rex.doctor(args.host)
         project = args.project.resolve(strict=True)
         require(project.is_dir(), "项目目录不存在")
-        data = batch.prepare(json.load(sys.stdin), project, args.host)
+        data = pool.prepare(json.load(sys.stdin), project, args.host)
         data.update(server=args.server, session=args.session, original_label=rex.inspect(), host=args.host)
         if args.host:
             rex.target(args.host)
-        for task in data["tasks"].values():
+        for task in batch.holders(data).values():
             if task["reuse"]:
                 rex.target(task["reuse"])
         root = batch.create(data)
-        return monitor.summary(root, data)
+        result = monitor.summary(root, data)
+        if "members" in data:
+            result.update(members=list(data["members"]), max_parallel=data["max_parallel"])
+            result["serial"] = pool.serial_pairs(data)
+        return result
+    if command == "schedule":
+        return schedule.schedule(args.batch, args.apply, args.timeout)
     if command in ("status", "wait"):
         return monitor.wait(args.batch, args.timeout if command == "wait" else 0, getattr(args, "task", None))
     if command == "probe":
         return probe_until_ready(args)
     with batch.locked(args.batch) as (root, data):
         ident = args.task
-        require(ident in data["tasks"], f"批次中没有任务 {ident}")
         require(command == "close" or not data.get("archived"), "批次已归档，只能查询、报告或关闭终端")
+        if ident in data.get("members", {}):
+            require(command in ("launch", "close"), f"{command} 需要任务编号")
+            rex = terminal.Rex(data["server"], data["session"])
+            if command == "launch":
+                return terminal.launch(rex, root, data, ident, args.arg, args.interactive)
+            return terminal.close(rex, root, data, ident, args.checked)
+        require(ident in data["tasks"], f"批次中没有任务 {ident}")
         task = data["tasks"][ident]
         before = copy.deepcopy(task)
         monitor.collect(root, ident, task)
@@ -178,12 +207,15 @@ def execute(args):
                 "pending": ("received", "sent", "sending"),
                 "accepted": ("review",),
                 "failed": ("review",),
+                "dropped": ("planned", "review", "failed", "blocked"),
             }
             require(
                 task["state"] in allowed[args.state]
                 and (task["state"] != "review" or before["state"] == "review"),
                 "状态不符或刚收到回执，请先 status 并独立复核",
             )
+            owed = pool.outstanding(data, ident) if args.state == "accepted" else []
+            require(not owed, f"先完成对当前版本的交叉审查 {owed}")
             task.update(state=args.state, note=batch.one_line(args.note))
             if args.state != "pending" and args.state not in task.get("times", {}):
                 batch.stamp(task, args.state)
@@ -195,7 +227,7 @@ def execute(args):
             if command == "launch":
                 return terminal.launch(rex, root, data, ident, args.arg, args.interactive)
             if command == "dispatch":
-                return terminal.dispatch(rex, root, data, ident, args.checked)
+                return schedule.dispatch(rex, root, data, ident, args.checked)
             if command == "close":
                 return terminal.close(rex, root, data, ident, args.checked)
         return monitor.summary(root, data)

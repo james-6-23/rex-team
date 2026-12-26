@@ -279,6 +279,75 @@ class IsolatedRex(unittest.TestCase):
                     self.cli("close", root, key, "--released")
         self.assertEqual(self.panes(), {self.host})
 
+    def test_pool_finishes_dependent_tasks_across_interruptions(self):
+        """Two real panes, six tasks. Kill one scheduler and race two others along the way."""
+
+        def item(ident, **fields):
+            return {"id": ident, "goal": ident, "scope": "仅模拟", "acceptance": "有回执", **fields}
+
+        plan = {
+            "mode": "dispatch",
+            "layout": "shared",
+            "goal": "成员池",
+            "inputs": "仅模拟",
+            "deadline": "测试结束",
+            "source": "fixture",
+            "members": [{"agent": "teamfixture"}] * 2,
+            "tasks": [
+                item("T-01", writes=["api"], reads=[], eligible_members=["M01"]),
+                item("T-02", depends_on=["T-01"], writes=["back"], reads=["api"], eligible_members=["M01"]),
+                item("T-03", depends_on=["T-01"], writes=["front"], reads=["api"], eligible_members=["M02"]),
+                item("T-04", review_of="T-02"),
+                item("T-05", review_of="T-03"),
+                item("T-06", depends_on=["T-02", "T-03"], writes=["tests"], reads=["back", "front"]),
+            ],
+        }
+        flags = ("-S", self.addr, "-s", self.session, "-b", self.host)
+        root = self.cli("create", *flags, plan=plan)["batch"]
+        for name in ("M01", "M02"):
+            self.cli("launch", root, name)
+            self.cli("probe", root, name, "--timeout", "3")
+        cmd = [sys.executable, str(CLI), "schedule", root, "--apply"]
+        first = subprocess.Popen(cmd, env=self.env, cwd=self.root, stdout=subprocess.DEVNULL)
+        path = Path(root) / "batch.json"
+        while json.loads(path.read_text())["tasks"]["T-01"]["state"] == "planned" and first.poll() is None:
+            time.sleep(0.002)
+        first.kill()
+        first.wait()
+        delivered = []
+        for _ in range(12):
+            workers = [
+                subprocess.Popen(cmd, env=self.env, cwd=self.root, stdout=subprocess.PIPE) for _ in range(2)
+            ]
+            for proc in workers:
+                out = json.loads(proc.communicate(timeout=30)[0])
+                self.assertEqual(out["errors"], {})
+                delivered += [d["task"] for d in out["dispatched"]]
+            if out["active"]:
+                self.cli("wait", root, *out["active"], "--timeout", "5")
+            # Reviews settle before the work they judge.
+            for ident in ("T-01", "T-04", "T-05", "T-02", "T-03", "T-06"):
+                state = json.loads(path.read_text())["tasks"][ident]["state"]
+                if state == "review" and (ident not in ("T-02", "T-03") or self.reviewed(path, ident)):
+                    self.cli("mark", root, ident, "accepted", "--note", "已核实")
+            if all(t["state"] == "accepted" for t in json.loads(path.read_text())["tasks"].values()):
+                break
+        data = json.loads(path.read_text())
+        self.assertEqual({t["state"] for t in data["tasks"].values()}, {"accepted"})
+        self.assertEqual(len(delivered), len(set(delivered)))
+        self.assertTrue({"T-02", "T-03", "T-04", "T-05", "T-06"} <= set(delivered))
+        self.assertEqual(data["tasks"]["T-04"]["member"], "M02")
+        self.assertEqual(data["tasks"]["T-05"]["member"], "M01")
+        self.assertEqual({t["round"] for t in data["tasks"].values()}, {1})
+        self.assertEqual(len(self.panes()), 3)
+        for name in ("M01", "M02"):
+            self.cli("close", root, name, "--released")
+        self.assertEqual(self.panes(), {self.host})
+
+    def reviewed(self, path, ident):
+        tasks = json.loads(path.read_text())["tasks"].values()
+        return all(t["state"] == "accepted" for t in tasks if t.get("review_of") == ident)
+
     def test_watch_wakes_for_receipt_permission_and_exit(self):
         root = self.start("slow", "ask", "exit")
         self.go(root, "T-01")

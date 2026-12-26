@@ -40,6 +40,40 @@ JSON
 - 每个任务可补 output、limit（正整数字数）、project（派活时指定已授权 worktree）。复用时填 reuse 为完整 block ID，仅限允许使用、同项目、上下文相关、余量充足、空闲且无未提交输入的成员。不能确认就新建。圆桌首轮禁止复用。
 - 记录返回的 batch 绝对路径为 B，任务编号为 ID。脚本只把共享输入和该成员分工写入工单，不把其他人的答案发给成员。批次记录含工作路径和任务描述，不写凭据。
 
+## 成员池
+
+任务多于成员或有依赖时，用 members 列成员，任务里不写 agent 和 reuse。仅限 dispatch。
+
+```json
+{
+  "mode": "dispatch", "layout": "shared", "source": "用户指定", "goal": "实现并联调",
+  "inputs": "README.md", "deadline": "每项投递后 15 分钟",
+  "members": [{"agent": "claude"}, {"agent": "codex"}],
+  "max_parallel": 2,
+  "tasks": [
+    {"id":"T-01","goal":"定稿接口","scope":"只写 api","acceptance":"含签名和示例","reads":[],"writes":["api"],"eligible_members":["M01"]},
+    {"id":"T-02","goal":"实现后端","scope":"只写 back","acceptance":"示例通过","depends_on":["T-01"],"reads":["api"],"writes":["back"]},
+    {"id":"T-03","goal":"审查后端","scope":"只读","acceptance":"逐条列出问题","review_of":"T-02"}
+  ]
+}
+```
+
+- 成员编号按顺序为 M01、M02，也可用 id 指定。members 每项可写 project 和 reuse，规则与单任务相同。复用的终端启动时未必获准写入批次目录，codex、agy 尤其要先确认。
+- depends_on 是前置任务，review_of 是被审任务，eligible_members 是可接单的成员，省略表示不限。用户指定负责人时只写该成员。成员只能接自己工作目录里的任务。
+- reads、writes 写项目内的相对目录或文件，不用通配符。[] 表示没有，省略表示不清楚，按整个项目处理。审查任务的 writes 固定为空，reads 默认取被审任务的写入范围。
+- create 会拒绝重复编号、未知引用、循环等待和没有合适成员的计划。返回的 serial 列出相互独立却不能并行的任务，undeclared 是没写清范围的任务，能写清就改计划重建。
+
+```sh
+python3 "$RT" launch "$B" M01
+python3 "$RT" probe "$B" M01 --timeout 15
+python3 "$RT" schedule "$B"
+python3 "$RT" schedule "$B" --apply
+```
+
+每个成员 launch、probe 一次即可，之后都由 schedule 派单。不带 --apply 只列出可派任务 ready 和等待原因 waiting，不改动任何东西（会照常收取回执）。加 --apply 才登记并投递，每轮最多一次，可以重复执行，也可以在中断后再执行。--timeout 是等成员收尾、回到空闲的秒数，默认 15。
+
+循环为 watch、复核、mark、再 schedule --apply，按返回的 next 继续。released 是分配后没发出就收回的工单。已停在 sending 的工单按「中断或异常」处理，schedule 不会重发。mark 和 revise 用任务编号，launch、probe、adopt、close 用成员编号。成员的任务全部验收或放弃后才能 close。
+
 ## 启动与投递
 
 ```sh
@@ -119,7 +153,8 @@ list 按项目路径和主机筛选，远程主机加 -S。unfinished 有多个�
 | dialog | 弹窗交给用户处理，之后继续原轮 |
 | wait / retry | 连接恢复或前置成员启动后再处理 / 重新执行 resume |
 | inspect | 有歧义或身份、文件异常，保留现场交用户决定 |
-| skip | 已验收，不再派发 |
+| skip | 已验收、已放弃或已关闭，不再派发 |
+| schedule / keep | 成员池由 schedule 继续安排 / 成员仍在，不要重新启动 |
 
 任何情况都不要重发正文。终端已消失但工单已投递的任务不能重启，先等可能的迟到回执。原主持人终端由 host 字段记录，不要把当前焦点当成原主持人。换人主持且需要登记新终端时，用 `adopt "$B" --host "$HOST_BLOCK"`，原记录会保留。身份冲突、改稿或目录异常时保留证据并停止该项。所有人工 REX 操作显式指定会话、完整 block 和对应主机。
 

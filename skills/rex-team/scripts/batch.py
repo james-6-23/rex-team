@@ -15,7 +15,13 @@ from string import Template
 SKILL = Path(__file__).resolve().parents[1]
 BASE = Path.home() / ".local/state/rex-team"
 AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
-ROUND_FIELDS = ("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress")
+ROUND_FIELDS = (
+    *("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress"),
+    *("member", "upstream", "reviewed"),
+)
+# A pool task borrows these from its member for one round.
+PANE_FIELDS = ("agent", "block", "window", "created", "label", "pid", "closed")
+MEMBER_ID = re.compile(r"M\d{2,}")
 TASK_ID = re.compile(r"(?:T-\d{2,}|D-01/M\d{2,})")
 
 
@@ -86,6 +92,34 @@ def private_dir(path):
     )
 
 
+def private_mkdir(root, path):
+    """Create a folder below root, keeping every level private."""
+    for part in path.relative_to(root).parts:
+        root /= part
+        root.mkdir(mode=0o700, exist_ok=True)
+        private_dir(root)
+
+
+def holders(data):
+    """Whatever owns the panes: the members of a pool, otherwise the tasks themselves."""
+    return data.get("members") or data["tasks"]
+
+
+def holder(data, ident):
+    found = data.get("members", {}).get(ident) or data["tasks"].get(ident)
+    require(found, f"批次中没有 {ident}")
+    return found
+
+
+def task_dir(root, ident, item):
+    """A pool member may only write its own folder, so its tickets live there."""
+    return root / "members" / item["member"] / ident if item.get("member") else root / ident
+
+
+def round_dir(root, ident, item):
+    return task_dir(root, ident, item) / f"r{item['round']}"
+
+
 def prepare(plan, project, host):
     mode, layout = plan["mode"], plan["layout"]
     require(mode in ("dispatch", "discussion"), "mode 只能是 dispatch / discussion")
@@ -147,10 +181,13 @@ def create(data):
     private_dir(BASE)
     root = Path(tempfile.mkdtemp(prefix="B-", dir=BASE)).resolve()
     one_line(str(root))
-    data.update(version=1, id=root.name, created_at=now().isoformat(timespec="seconds"))
+    data.update(version=2 if "members" in data else 1, id=root.name)
+    data["created_at"] = now().isoformat(timespec="seconds")
     if data["mode"] == "discussion":
         (root / "D-01").mkdir(mode=0o700)
-    for ident in data["tasks"]:
+    for ident in data.get("members", {}):
+        private_mkdir(root, root / "members" / ident)
+    for ident in data["tasks"] if "members" not in data else ():
         (root / ident).mkdir(mode=0o700)
     save(root, data)
     return root
@@ -171,11 +208,21 @@ def load(directory):
     """Read a batch without locking. batch.json is replaced atomically, so it is never half written."""
     root = locate(directory)
     data = json.loads(read_file(root / "batch.json")[0])
-    require(data["version"] == 1 and data["id"] == root.name, "批次标识或版本不符")
+    # Older scripts can't run a pool, so those batches carry a version they refuse.
+    require(data["version"] == (2 if "members" in data else 1), "批次版本不符")
+    require(data["id"] == root.name, "批次标识不符")
+    require(all(MEMBER_ID.fullmatch(m) for m in data.get("members", {})), "成员编号异常")
+    folders = [Path("members", m) for m in data.get("members", {})]
     for ident, task in data["tasks"].items():
         require(TASK_ID.fullmatch(ident) and type(task["round"]) is int, "任务编号或轮次异常")
+        if task.get("member"):
+            require(task["member"] in data.get("members", {}), "任务的成员编号异常")
+            folders.append(task_dir(root, ident, task).relative_to(root))
+        elif "members" not in data:
+            folders.append(Path(ident))
+    for folder in folders:
         current = root
-        for part in Path(ident).parts:
+        for part in folder.parts:
             current /= part
             private_dir(current)
     return root, data
@@ -214,31 +261,34 @@ def save(root, data):
             lines.append(f"- {k}  {data[k]}")
     if data.get("archived"):
         lines.append(f"- archived  {data['archived']['at']}  {data['archived']['note']}")
+    for ident, member in data.get("members", {}).items():
+        lines.append(f"- {ident}  {member['agent']}  {member['state']}  {member.get('block', '未启动')}")
     for ident, task in data["tasks"].items():
         lines += [
             "",
-            f"## {ident}  {task['agent']}  {task['goal']}",
+            f"## {ident}  {task.get('member', '')} {task.get('agent', '未分配')}  {task['goal']}",
             "",
             f"- 范围  {task['scope']}",
             f"- 工作目录  {task['project']}",
             f"- 终端  {task.get('block', '未绑定')}  新建 {task.get('created', False)}",
         ]
         for item in task["history"] + [task]:
-            lines.append(f"- {ident}/r{item['round']}  {item['state']}  {item.get('note', '')}")
+            who = f"  {item['member']}" if item.get("member") else ""
+            lines.append(f"- {ident}/r{item['round']}{who}  {item['state']}  {item.get('note', '')}")
     atomic_write(root / "index.md", "\n".join(lines) + "\n")
 
 
 def paths(root, ident, task):
-    folder = root / ident / f"r{task['round']}"
+    folder = round_dir(root, ident, task)
     private_dir(folder)
     return folder, f"{root.name}/{ident}/{folder.name}"
 
 
-def render(root, data, ident):
+def render(root, data, ident, extra=""):
     task = data["tasks"][ident]
     # An interrupted run may have left this folder behind. It was never sent, so it can be
     # filled again, but only while no member has written anything into it.
-    (root / ident / f"r{task['round']}").mkdir(mode=0o700, exist_ok=True)
+    private_mkdir(root, round_dir(root, ident, task))
     folder, key = paths(root, ident, task)
     delivered = {"reply.md", "reply.tmp", "ack.json", "progress.json"} & set(os.listdir(folder))
     require(not delivered, f"{key} 目录已有成员文件，停止生成工单")
@@ -256,7 +306,7 @@ def render(root, data, ident):
         "rules": rules,
         "host": data["host"] or "未绑定，禁止向主持人发送按键",
         "followup": task.get("followup", ""),
-        "mode_rules": "",
+        "mode_rules": extra,
     }
     if data["mode"] == "discussion":
         values["mode_rules"] = (
@@ -282,18 +332,27 @@ def verify_ticket(root, ident, task):
 
 def revise(root, data, ident, instruction):
     task = data["tasks"][ident]
+    # A review stays valid for the version it read. Once that version is replaced, look again.
+    target = data["tasks"].get(task.get("review_of"))
+    outdated = task["state"] == "accepted" and target and target["round"] > task["reviewed"]["round"]
     require(
-        task["state"] in ("failed", "blocked", "review") and "receipt" in task,
-        "只对已有回执的待审、失败或阻塞任务开新轮次",
+        (task["state"] in ("failed", "blocked", "review") or outdated) and "receipt" in task,
+        "只对已有回执的待审、失败或阻塞任务，以及被审版本已更新的审查开新轮次",
     )
-    discussion = data["mode"] == "discussion"
-    if discussion:
+    if data["mode"] == "discussion":
         require(task["round"] < 2, "圆桌最多追问一次")
         task["limit"] = 200
-    elif task["state"] != "blocked":
-        require(sum(r["state"] != "blocked" for r in task["history"]) < 2, "已追加两轮")
-    task["history"].append({k: task.pop(k) for k in ROUND_FIELDS if k in task})
+    elif task["state"] not in ("blocked", "accepted"):
+        require(sum(r["state"] not in ("blocked", "accepted") for r in task["history"]) < 2, "已追加两轮")
+    instruction = one_line(instruction)
+    past = {k: task.pop(k) for k in ROUND_FIELDS if k in task}
+    task["history"].append(past)
     task["round"] = len(task["history"]) + 1
-    task["followup"] = one_line(instruction)
-    render(root, data, ident)
+    task["followup"] = instruction
+    if past.get("member"):
+        # The author gets it back once idle. schedule writes the ticket at that point.
+        past.update({k: task.pop(k) for k in PANE_FIELDS if k in task})
+        task.update(state="planned", pinned=past["member"])
+    else:
+        render(root, data, ident)
     save(root, data)

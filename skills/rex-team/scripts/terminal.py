@@ -11,7 +11,19 @@ import unicodedata
 from functools import cached_property
 from pathlib import Path
 
-from batch import AGENTS, now, paths, render, require, save, stamp, verify_ticket, when
+from batch import (
+    AGENTS,
+    holder,
+    holders,
+    now,
+    paths,
+    render,
+    require,
+    save,
+    stamp,
+    verify_ticket,
+    when,
+)
 
 
 class Rex:
@@ -111,7 +123,8 @@ def pane_label(root, ident):
 
 
 def launch(rex, root, data, ident, cli_args, interactive):
-    task = data["tasks"][ident]
+    task = holder(data, ident)
+    require(ident in holders(data), "成员池的任务由 schedule 分配，只启动成员编号")
     require(task["state"] == "planned", "已尝试创建，先核实索引和现场，不要重复启动")
     label = pane_label(root, ident)
     existing = rex.blocks()
@@ -119,14 +132,14 @@ def launch(rex, root, data, ident, cli_args, interactive):
         block = task["reuse"]
         require(not cli_args and not interactive, "复用时不可传启动参数")
         rex.target(block)
-        require(all(t.get("block") != block for t in data["tasks"].values()), "成员 block 已占用")
+        require(all(t.get("block") != block for t in holders(data).values()), "成员 block 已占用")
     else:
         require(not any(b.get("label") == label for b in existing.values()), "同名终端已存在")
         anchor = None
         if data["layout"] == "here":
             anchor = data["host"]
         elif data["layout"] == "shared":
-            first = next(t for t in data["tasks"].values() if not t["reuse"])
+            first = next(t for t in holders(data).values() if not t["reuse"])
             if task is not first:
                 anchor = first.get("block")
                 require(anchor, "请先创建新 tab 的首位成员")
@@ -138,7 +151,8 @@ def launch(rex, root, data, ident, cli_args, interactive):
             args.append("--interactive")
         args += ["--focus=false", "--cwd", task["project"], "--label", label, "--json", "--", task["agent"]]
         if task["agent"] in ("codex", "agy"):
-            args += ["--add-dir", str(root / ident)]
+            # Later rounds, and later tasks of a pool member, stay inside this one folder.
+            args += ["--add-dir", str(root / "members" / ident if "members" in data else root / ident)]
         # The client may time out after the server already created the pane.
         task.update(state="launching", label=label)
         stamp(task, "launching")
@@ -152,28 +166,35 @@ def launch(rex, root, data, ident, cli_args, interactive):
 
 
 def bind(rex, root, data, ident):
-    task = data["tasks"][ident]
+    task = holder(data, ident)
     row = rex.target(task["block"])
     if task["created"]:
         require(row.get("label") == task["label"], "新终端标签不符")
     task["window"] = row["window_id"]
+    block = task["block"]
+    if ident in data.get("members", {}):
+        task["state"] = "open"
+        save(root, data)
+        return {"block": block, "window": task["window"], "member": ident}
     render(root, data, ident)
     save(root, data)
-    block = task["block"]
     return {"block": block, "window": task["window"], "task": str(paths(root, ident, task)[0] / "task.md")}
 
 
 def adopt(rex, root, data, ident, missing):
     """Finish registering an interrupted launch. Creates no pane and presses no key."""
-    task = data["tasks"][ident]
+    task = holder(data, ident)
+    member = ident in data.get("members", {})
+    require(member or "members" not in data, "成员池按成员编号登记终端")
     label = pane_label(root, ident)
     if missing:
-        require(
-            task["state"] in ("launching", "binding", "prepared")
-            and task["round"] == 1
-            and not task["reuse"],
-            "只有本批新建、从未投递的首轮成员可以退回待启动",
-        )
+        if member:
+            busy = [i for i, t in data["tasks"].items() if t.get("member") == ident and "receipt" not in t]
+            require(not busy, f"成员仍有未交回的任务 {busy}，不能重新启动")
+            startable = task["state"] in ("launching", "binding", "open")
+        else:
+            startable = task["state"] in ("launching", "binding", "prepared") and task["round"] == 1
+        require(startable and not task["reuse"], "只有本批新建、没有在途工单的成员可以退回待启动")
         started = task.get("times", {}).get("launching")
         require(not started or (now() - when(started)).total_seconds() >= 30, "刚发起创建，请稍后再核对")
         found = [
@@ -193,7 +214,7 @@ def adopt(rex, root, data, ident, missing):
     if "block" not in task:
         found = [b["block_id"] for b in rex.everywhere() if b.get("label") == label]
         require(len(found) == 1, f"标签 {label} 匹配到 {len(found)} 个终端，保留现场并人工核对 {found}")
-        require(all(t.get("block") != found[0] for t in data["tasks"].values()), "成员 block 已占用")
+        require(all(t.get("block") != found[0] for t in holders(data).values()), "成员 block 已占用")
         task.update(block=found[0], created=True, label=label)
     # Raises when the pane was replaced, exited or runs in another directory.
     identity(rex, {**task, "window": rex.target(task["block"])["window_id"]})
@@ -415,7 +436,12 @@ def observe(rex, task):
 def accept_trust(rex, root, data, task, result, trust):
     """Press one key per distinct dialog screen. The caller polls again for the outcome."""
     action, dialog = trust_dialog(result["screen"])
-    startup = task["created"] and task["state"] == "prepared" and task["round"] == 1
+    # A pool member starts up once, before its first ticket.
+    fresh = task["state"] == "open" and not any(
+        t.get("block") == task["block"] for i in data["tasks"].values() for t in [i, *i["history"]]
+    )
+    single = task["state"] == "prepared" and task["round"] == 1 and not task.get("member")
+    startup = task["created"] and (fresh or single)
     if not (trust and startup and task["agent"] in AGENTS):
         return dict(result, reason="目录信任弹窗需用户处理")
     seen = hashlib.sha256(dialog.encode()).hexdigest()
@@ -434,9 +460,11 @@ def accept_trust(rex, root, data, task, result, trust):
 
 
 def probe(rex, root, data, ident, trust, show):
-    task = data["tasks"][ident]
-    require("ticket" in task and not task.get("closed"), "尚未绑定或已关闭")
-    verify_ticket(root, ident, task)
+    task = holder(data, ident)
+    open_member = task["state"] == "open"
+    require(("ticket" in task or open_member) and not task.get("closed"), "尚未绑定或已关闭")
+    if not open_member:
+        verify_ticket(root, ident, task)
     previous_pid = task.get("pid")
     try:
         result = observe(rex, task)
@@ -527,10 +555,16 @@ def dispatch(rex, root, data, ident, checked):
 
 
 def close(rex, root, data, ident, checked):
-    task = data["tasks"][ident]
+    task = holder(data, ident)
+    owned = []
+    if "members" in data:
+        require(ident in data["members"], "成员池按成员编号关闭终端")
+        owned = [t for t in data["tasks"].values() if t.get("member") == ident or t.get("pinned") == ident]
+        left = [t["state"] for t in owned if t["state"] not in ("accepted", "dropped")]
+        require(not left, f"该成员还有未验收或待返工的任务 {left}")
     require(
-        task["created"]
-        and task["state"] == "accepted"
+        task.get("created")
+        and task["state"] in ("accepted", "open")
         and not task.get("closed")
         and task["block"] != data["host"]
         and task.get("pid"),
@@ -539,7 +573,8 @@ def close(rex, root, data, ident, checked):
     check_ready(rex, task, checked)
     rex.run("block", "close", "-s", rex.session, task["block"])
     require(task["block"] not in rex.blocks(), "终端仍存在，请核对现场")
-    task["closed"] = True
-    stamp(task, "closed")
+    for item in [task, *(t for t in owned if t.get("block") == task["block"])]:
+        item["closed"] = True
+        stamp(item, "closed")
     save(root, data)
     return {"closed": task["block"]}

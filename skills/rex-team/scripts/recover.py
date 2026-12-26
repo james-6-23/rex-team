@@ -10,6 +10,7 @@ from pathlib import Path
 import batch
 import live
 import monitor
+import pool
 import terminal
 from batch import read_file, require
 
@@ -29,11 +30,8 @@ def last_activity(root, data):
     for ident, task in data["tasks"].items():
         for item in [*task["history"], task]:
             seen += [batch.when(t) for t in (item.get("times") or {}).values()]
-            files = [
-                root / ident / f"r{item['round']}" / n for n in ("reply.md", "progress.json", "ack.json")
-            ]
-            files += [root / ident / f"r{item['round']}" / "task.md"]
-            for path in files:
+            folder = batch.round_dir(root, ident, item)
+            for path in (folder / n for n in ("task.md", "ack.json", "progress.json", "reply.md")):
                 try:
                     seen.append(datetime.fromtimestamp(path.lstat().st_mtime, timezone.utc))
                 except OSError:
@@ -123,8 +121,8 @@ def listing(project, server, everything):
 def past(root, ident, task):
     rows = []
     for item in task["history"]:
-        row = {k: item[k] for k in ("round", "state", "note", "followup") if k in item}
-        row["reply"] = str(root / ident / f"r{item['round']}" / "reply.md")
+        row = {k: item[k] for k in ("round", "member", "state", "note", "followup") if k in item}
+        row["reply"] = str(batch.round_dir(root, ident, item) / "reply.md")
         rows.append(row)
     return rows
 
@@ -143,11 +141,11 @@ def plan_task(root, data, ident, view, panes):
     evidence, risks = [], []
 
     def answer(action, advice, command=None):
-        row = {k: task[k] for k in ("agent", "round", "state", "block") if k in task}
+        row = {k: task[k] for k in ("agent", "member", "round", "state", "block") if k in task}
         row.update(terminal=name, evidence=evidence, risks=risks, action=action, advice=advice)
         if command:
             verb, *flags = command.split()
-            target = [str(root)] if verb == "status" else [str(root), ident]
+            target = [str(root)] if verb in ("status", "schedule") else [str(root), ident]
             row["command"] = shlex.join([verb, *target, *flags])
         if task["history"]:
             row["history"] = past(root, ident, task)
@@ -163,7 +161,7 @@ def plan_task(root, data, ident, view, panes):
         return answer("inspect", "工单或回执异常，保留证据，停止操作该任务")
     risks.extend(ignored)
     state = task["state"]
-    folder = root / ident / f"r{task['round']}"
+    folder = batch.round_dir(root, ident, task)
     if "ticket" in task:
         evidence.append(f"工单未改动 {folder / 'task.md'}")
     if "receipt" in probe:
@@ -177,14 +175,23 @@ def plan_task(root, data, ident, view, panes):
 
     if state == "accepted":
         return answer("skip", "已验收且回执未变化，跳过")
+    if state == "dropped":
+        return answer("skip", "已放弃，跳过")
     if "receipt" in probe and "receipt" not in task:
         return answer("collect", "回执已到但未登记，先 status 收取，再复核原轮", "status")
+    if state == "review" and pool.outstanding(data, ident):
+        return answer("schedule", f"等待交叉审查 {pool.outstanding(data, ident)}", "schedule")
     if state == "review":
         return answer("review", "复核回执、附件和改动后再 mark")
     if state in ("failed", "blocked"):
         return answer("decide", "查看原因和历史轮次，按原规则决定是否 revise")
     if name == "stale":
         return answer("retry", "查询期间任务有更新，重新执行 resume")
+    if "members" in data and state in ("planned", "prepared"):
+        # Never typed, so the scheduler may still send it once or give it to someone else.
+        if state == "prepared" and name not in ("idle", *live.MESSAGES):
+            return answer("inspect", "已分配但终端未空闲，核对成员现场", "probe --show")
+        return answer("schedule", "尚未投递，由 schedule 核对依赖和成员后投递一次", "schedule")
     if state == "planned":
         label = terminal.pane_label(root, ident)
         if panes is None:
@@ -247,6 +254,43 @@ def plan_task(root, data, ident, view, panes):
     return answer("watch", "继续原轮，等待回执", "watch")
 
 
+def plan_member(root, data, name, view, panes):
+    member = data["members"][name]
+    row = {"agent": member["agent"], "state": member["state"], "block": member.get("block"), **view}
+    label = terminal.pane_label(root, name)
+    found = [p["block_id"] for p in panes or [] if p.get("label") == label or p["block_id"] == row["block"]]
+    row["found"] = found
+    busy = pool.current(data, name)
+    command = None
+    if member.get("closed"):
+        action, advice = "skip", "终端已关闭"
+    elif panes is None:
+        action, advice = "wait", "Rex 不可达，无法核对现场，不要重新启动"
+    elif member["state"] == "planned" and found:
+        action, advice = "inspect", "记录为未启动但现场已有同名终端，人工核对"
+    elif member["state"] == "planned":
+        action, advice, command = "launch", "尚未启动，按原计划启动", ["launch"]
+    elif member["state"] in ("launching", "binding") and len(found) == 1:
+        action, advice, command = "adopt", "唯一匹配，核实后补登记，不重新启动", ["adopt"]
+    elif found and (len(found) > 1 or view["terminal"] in live.URGENT):
+        action, advice = "inspect", "终端无法唯一确定，或需要人工处理"
+    elif found:
+        action, advice = "keep", "成员仍在，不要重新启动"
+    elif busy and data["tasks"][busy]["state"] != "prepared":
+        action, advice = "inspect", f"终端已不存在，但 {busy} 已投递。冻结相关写入，请用户决定"
+    elif busy:
+        action, advice = "schedule", f"先用 schedule --apply 收回未投递的 {busy}，再重新启动成员"
+    elif member["reuse"]:
+        action, advice = "inspect", "复用的终端已不存在，请用户决定"
+    else:
+        action, advice = "reset", "终端已不存在。确认后退回待启动，再 launch"
+        command = ["adopt", "--missing"]
+    row.update(action=action, advice=advice)
+    if command:
+        row["command"] = shlex.join([command[0], str(root), name, *command[1:]])
+    return row
+
+
 def resume(directory):
     """Build the recovery list. Running it twice gives the same list and leaves no trace."""
     path = Path(directory)
@@ -282,6 +326,10 @@ def resume(directory):
         "tasks": tasks,
         "next": "只生成了恢复清单，没有改动批次或终端。逐项核对后再执行 command，先处理 inspect 和 dialog",
     }
+    if "members" in data:
+        seen = live.observe_all(data, root, list(data["members"]))
+        result["members"] = {m: plan_member(root, data, m, seen[m], panes) for m in data["members"]}
+        result["waiting"] = pool.assign(data, seen)[1]
     if data.get("archived"):
         result["archived"] = data["archived"]
     if data["mode"] == "discussion":

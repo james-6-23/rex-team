@@ -3,7 +3,8 @@
 import batch
 import live
 import monitor
-from batch import now, one_line, read_file, require
+import pool
+from batch import holders, now, one_line, read_file, require, round_dir
 
 LABELS = {
     "planned": "未启动",
@@ -18,6 +19,7 @@ LABELS = {
     "failed": "未通过",
     "blocked": "受阻",
     "accepted": "已验收",
+    "dropped": "已放弃",
 }
 
 
@@ -33,7 +35,7 @@ def verdict(root, ident, item):
     """First line of a filed receipt, or why it can't be used as evidence any more."""
     if "receipt" not in item:
         return None, None
-    path = root / ident / f"r{item['round']}" / "reply.md"
+    path = round_dir(root, ident, item) / "reply.md"
     try:
         text, seen = read_file(path)
     except (OSError, ValueError) as exc:
@@ -47,12 +49,20 @@ def markdown(root, data, errors):
     count = live.overview(data)
     gaps, problems, panes, body = [], [], [], []
     for ident, task in data["tasks"].items():
-        body += ["", f"### {ident}  {task['agent']}  {task['goal']}", "", f"- 范围  {task['scope']}"]
+        who = task.get("agent", "未分配")
+        body += ["", f"### {ident}  {who}  {task['goal']}", "", f"- 范围  {task['scope']}"]
+        if task.get("depends_on"):
+            body.append(f"- 前置任务  {'、'.join(task['depends_on'])}")
+        if task.get("review_of"):
+            body.append(f"- 审查对象  {task['review_of']}")
         for item in [*task["history"], task]:
-            folder = root / ident / f"r{item['round']}"
+            folder = round_dir(root, ident, item) if "ticket" in item else None
             line, problem = verdict(root, ident, item)
             label = LABELS.get(item["state"], item["state"])
-            body.append(f"- 第 {item['round']} 轮  {label}")
+            member = f"  {item['member']}" if item.get("member") else ""
+            body.append(f"- 第 {item['round']} 轮{member}  {label}")
+            if item.get("reviewed"):
+                body.append(f"  - 审查版本  {item['reviewed']['task']}/r{item['reviewed']['round']}")
             if item.get("followup"):
                 body.append(f"  - 追问  {item['followup']}")
             body.append(f"  - 结论  {line or '无'}")
@@ -66,11 +76,13 @@ def markdown(root, data, errors):
             if problem:
                 problems.append(f"{ident} 第 {item['round']} 轮  {problem}")
         if task["state"] != "accepted":
-            gaps.append(f"{ident}  {LABELS.get(task['state'], task['state'])}")
+            waits = pool.blockers(data, ident) if "members" in data and task["state"] == "planned" else []
+            gaps.append("  ".join([ident, LABELS.get(task["state"], task["state"]), *(m for _, m in waits)]))
         if task.get("abandoned"):
             problems.append(f"{ident}  曾有未投递就消失的终端 {', '.join(task['abandoned'])}")
-        if task.get("created") and not task.get("closed"):
-            panes.append(f"{ident}  {task['block']}")
+    for ident, item in holders(data).items():
+        if item.get("created") and item.get("block") and not item.get("closed"):
+            panes.append(f"{ident}  {item['block']}")
     problems += [f"{i}  {e}" for i, e in errors.items() if not any(p.startswith(i) for p in problems)]
     lines = [
         f"# {data['id']}  {data['goal']}",

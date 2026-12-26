@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import batch
 import monitor
+import pool
 import terminal
 from batch import now, require, when
 
@@ -42,6 +43,9 @@ def observe(rex, root, ident, task):
     """Look at one member. task must be a copy, because observing may note its pid."""
     if task.get("closed"):
         return {"terminal": "closed"}
+    if task.get("member") and "receipt" in task:
+        # The member may already be on its next ticket, so its screen says nothing about this one.
+        return {"terminal": "released"}
     if "block" not in task or "window" not in task:
         return {"terminal": "unregistered"}
     try:
@@ -80,7 +84,7 @@ def observe_all(data, root, ids):
         return {ident: failure(exc) for ident in ids}
     with ThreadPoolExecutor(max_workers=8) as pool:
         jobs = {
-            ident: pool.submit(observe, rex, root, ident, copy.deepcopy(data["tasks"][ident]))
+            ident: pool.submit(observe, rex, root, ident, copy.deepcopy(batch.holder(data, ident)))
             for ident in ids
         }
         return {ident: job.result() for ident, job in jobs.items()}
@@ -151,13 +155,14 @@ def overview(data):
         "review": states.count("review"),
         "failed": states.count("failed"),
         "blocked": states.count("blocked"),
+        "dropped": states.count("dropped"),
         "total": len(states),
     }
 
 
 def describe(data, ident, view):
     task = data["tasks"][ident]
-    row = {k: task[k] for k in ("agent", "goal", "round", "state", "block") if k in task}
+    row = {k: task[k] for k in ("agent", "member", "goal", "round", "state", "block") if k in task}
     row.update(view)
     row.pop("unsent", None)
     row["elapsed_seconds"] = elapsed(task, now())
@@ -181,6 +186,25 @@ def snapshot(directory, selected=None, collect=True):
     return root, latest, views
 
 
+def team(data, root, views):
+    """One line per member of a pool, plus why each remaining task is not running."""
+    busy = {m: pool.current(data, m) for m in data["members"]}
+    spare = [m for m, v in data["members"].items() if v["state"] == "open" and not busy[m]]
+    seen = observe_all(data, root, spare) if spare else {}
+    members = {}
+    for name, member in data["members"].items():
+        view = views.get(busy[name]) if busy[name] else seen.get(name) or observe(None, root, name, member)
+        members[name] = {
+            "agent": member["agent"],
+            "block": member.get("block"),
+            **{k: v for k, v in view.items() if k != "unsent"},
+            "task": busy[name],
+            "delivered": [i for i, t in data["tasks"].items() if t.get("member") == name and "receipt" in t],
+        }
+    ready, waiting = pool.assign(data, seen)
+    return {"members": members, "ready": ready, "waiting": waiting, "max_parallel": data["max_parallel"]}
+
+
 def status(directory):
     result = monitor.scan(directory, force=True)[1]
     root, data, views = snapshot(directory, collect=False)
@@ -192,6 +216,8 @@ def status(directory):
         deadline=data["deadline"],
         deadline_at=data.get("deadline_at"),
     )
+    if "members" in data:
+        result.update(team(data, root, views))
     return result
 
 
@@ -272,10 +298,16 @@ def watch(directory, timeout, selected=None, every=False, receipts=False):
     require(0 <= timeout < float("inf"), "等待秒数必须是有限非负数")
     began = time.monotonic()
     root, data = batch.load(directory)
-    selected = selected or [i for i, t in data["tasks"].items() if t["state"] != "accepted"]
+    selected = selected or [i for i, t in data["tasks"].items() if t["state"] not in pool.SETTLED]
     for ident in selected:
         require(ident in data["tasks"], f"批次中没有任务 {ident}")
-    known = {i for i in selected if "receipt" in data["tasks"][i] and data["tasks"][i]["state"] != "review"}
+    # A delivery waiting for its cross review can't be settled yet, so it isn't news either.
+    known = {
+        i
+        for i in selected
+        if "receipt" in data["tasks"][i]
+        and (data["tasks"][i]["state"] != "review" or pool.outstanding(data, i))
+    }
     look = Watch(root, selected, known, every, receipts)
     result = look.check()
     if result or not timeout:
@@ -392,5 +424,8 @@ class Watch:
         if result["errors"]:
             result["next"] = "异常回执不会自行恢复。人工核对后，指定其余任务编号再执行 watch"
         elif pending:
+            if "members" in self.data and reason != "timeout":
+                result["next"] = "复核或处理触发项后执行 schedule 安排下一批，再执行 watch"
+                return result
             result["next"] = "仍有未收回执。本命令结束后不会自动唤醒主持人，处理触发项后需再次执行 watch"
         return result

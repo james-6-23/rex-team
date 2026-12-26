@@ -92,7 +92,7 @@ def summary(root, data):
     return {
         "batch": str(root),
         "tasks": {
-            ident: {k: task[k] for k in ("agent", "round", "state", "block", "closed") if k in task}
+            ident: {k: task[k] for k in ("agent", "member", "round", "state", "block", "closed") if k in task}
             for ident, task in data["tasks"].items()
         },
     }
@@ -115,7 +115,7 @@ def scan(directory, selected=None, force=False):
             else:
                 if notes:
                     ignored[ident] = notes
-                if "receipt" not in task:
+                if "receipt" not in task and task["state"] != "dropped":
                     pending.append(ident)
             changed |= before != task
         if changed or force or not (root / "index.md").exists():
