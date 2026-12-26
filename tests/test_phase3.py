@@ -210,10 +210,10 @@ class Recovery(Phase3):
 
     def test_panes_get_readable_titles(self):
         self.make()
-        self.assertEqual((self.label(), self.task()["label"]), ("复现 · Codex", "复现 · Codex"))
+        self.assertEqual((self.label(), self.task()["label"]), ("复现", "复现"))
         self.rex.__init__(self.project)
         self.make(2)
-        self.assertEqual([self.label(1), self.label(2)], ["复现 · Codex 1", "复现 · Codex 2"])
+        self.assertEqual([self.label(1), self.label(2)], ["复现 1", "复现 2"])
         self.run_cli("dispatch", task="T-01", checked=None)
 
     def test_title_is_optional_and_never_blocks_a_launch(self):
@@ -232,7 +232,7 @@ class Recovery(Phase3):
 
                 with patch.object(self.rex, "run", side_effect=late):
                     self.run_cli("launch", task="T-01", arg=[], interactive=False)
-                label = "复现 · Codex" if renamed else terminal.pane_label(self.root, "T-01")
+                label = "复现" if renamed else terminal.pane_label(self.root, "T-01")
                 self.assertEqual((self.label(), self.task()["label"]), (label, label))
                 self.run_cli("dispatch", task="T-01", checked=None)
 
@@ -241,18 +241,18 @@ class Recovery(Phase3):
         original = batch.save
 
         def killed(root, data):
-            if data["tasks"]["T-01"].get("label") == "复现 · Codex":
+            if data["tasks"]["T-01"].get("label") == "复现":
                 raise OSError("killed")
             original(root, data)
 
         with patch.object(terminal, "save", side_effect=killed), self.assertRaises(OSError):
             self.run_cli("launch", task="T-01", arg=[], interactive=False)
         self.rex.commands.clear()
-        self.assertEqual(self.label(), "复现 · Codex")
+        self.assertEqual(self.label(), "复现")
         self.assertEqual(self.task()["label"], terminal.pane_label(self.root, "T-01"))
         self.assertEqual(self.plan_for()["action"], "adopt")
         self.run_cli("adopt", task="T-01", missing=False, host=None)
-        self.assertEqual((self.task()["state"], self.task()["label"]), ("prepared", "复现 · Codex"))
+        self.assertEqual((self.task()["state"], self.task()["label"]), ("prepared", "复现"))
 
     def test_ambiguous_or_replaced_pane_is_left_alone(self):
         self.make()

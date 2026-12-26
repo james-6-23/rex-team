@@ -133,7 +133,7 @@ When new terminals are needed and you have not said where, there are three choic
 - **Split inside one new tab**: your current tab stays as it is and you see all members at once, good for three or more
 - **Split the current tab**: the host keeps the left column, good for one or two members. It is not offered when the host cannot tell which terminal it is in
 
-The title of each pane says what the member is responsible for and which CLI it uses, such as "Ledger · Codex" or "Security review · Claude".
+The title of each pane says what the member is responsible for, such as "Ledger" or "Security review".
 
 Splits are arranged in an even grid by the number of members and the window size. In a 167×53 window, six members get three columns and two rows in a new tab. In the current tab the host gets one column and the members two columns and three rows. If they do not fit, the host suggests another way first.
 

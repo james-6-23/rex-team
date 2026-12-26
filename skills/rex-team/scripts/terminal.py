@@ -185,22 +185,11 @@ def pane_label(root, ident):
     return f"{root.name}-{ident.replace('/', '-')}"
 
 
-NAMES = {
-    "claude": "Claude",
-    "codex": "Codex",
-    "opencode": "OpenCode",
-    "agy": "Antigravity",
-    "pi": "Pi",
-    "grok": "Grok",
-}
-
-
 def pane_title(data, ident):
-    """The name people see: what the member is responsible for, then its CLI."""
+    """The name people see: what the member is responsible for. Rex shows the CLI as an icon."""
 
     def name(task):
-        cli = NAMES.get(task["agent"], task["agent"])
-        return f"{task['role']} · {cli}" if task.get("role") else cli
+        return task.get("role") or task["agent"]  # Older batches have no role.
 
     mine = name(holder(data, ident))
     same = [i for i, t in holders(data).items() if name(t) == mine and not t["reuse"]]

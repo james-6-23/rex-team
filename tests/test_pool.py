@@ -530,8 +530,10 @@ class Following(PoolCase):
             return [terminal.pane_title(data, m) for m in data["members"]]
 
         back, review = {"agent": "codex", "role": "账单实现"}, {"agent": "claude", "role": "安全审查"}
-        self.assertEqual(titles(back, review), ["账单实现 · Codex", "安全审查 · Claude"])
-        self.assertEqual(titles(back, back), ["账单实现 · Codex 1", "账单实现 · Codex 2"])
+        self.assertEqual(titles(back, review), ["账单实现", "安全审查"])
+        self.assertEqual(titles(back, back), ["账单实现 1", "账单实现 2"])
+        other = {**back, "agent": "claude"}
+        self.assertEqual(titles(back, other), ["账单实现 1", "账单实现 2"])
         for bad in ({"agent": "codex"}, {**back, "role": "长" * 25}, {**back, "role": "两\n行"}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 titles(bad)
