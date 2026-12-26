@@ -57,6 +57,9 @@ class FakeRex:
     def tab_size(self, block=None):
         return 167, 53
 
+    def pane_size(self, block):
+        return self.size(block)
+
     def styled(self, block):
         return self.colours
 

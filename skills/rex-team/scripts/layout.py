@@ -56,7 +56,7 @@ def step(slot, count, columns):
 def area(rex, data):
     """The space to share out. A tab that does not exist yet will be as large as the current one."""
     try:
-        found = rex.size(data["host"]) if data["layout"] == "here" else rex.tab_size(data["host"])
+        found = rex.pane_size(data["host"]) if data["layout"] == "here" else rex.tab_size(data["host"])
     except UNKNOWN:
         found = None
     return found if found and all(found) else ASSUMED
@@ -92,7 +92,7 @@ def split(rex, data, task, mates, existing, anchor):
         found = []
         for block in here.values() or [anchor]:
             try:
-                width, height = rex.size(block)
+                width, height = rex.pane_size(block)
             except UNKNOWN:
                 width, height = ASSUMED
             found.append((score(width / 2, height), "right", block))

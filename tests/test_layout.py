@@ -145,6 +145,34 @@ class Layout(base.Phase3):
         ):
             self.assertEqual(rex.tab_size("b"), (160, 48))
 
+    def test_hidden_tab_is_measured_by_the_one_on_show(self):
+        """A hidden pane keeps its old size, here from before the pane beside it was closed."""
+        rex = terminal_rex()
+        sizes = {"host": (78, 52), "left": (80, 52), "right": (80, 52)}
+
+        def window(name, *blocks):
+            leaves = [{"block_id": b, "rect": [i / len(blocks), 0, 1 / len(blocks), 1]} for i, b in blocks]
+            tree = leaves[0] if len(leaves) == 1 else {"split": {"before": leaves[0], "after": leaves[1]}}
+            return {"window_id": name, "layers": [{"kind": "tiled", "layout": tree}]}
+
+        session = {"windows": [window("w1", (0, "host")), window("w2", (0, "left"), (1, "right"))]}
+        with (
+            patch.object(rex, "json", return_value=session),
+            patch.object(rex, "size", side_effect=sizes.get),
+        ):
+            session["active_window_id"] = "w2"
+            self.assertEqual(rex.pane_size("host"), (160, 52))
+            self.assertEqual(rex.tab_size("host"), (160, 52))
+            plan = {"layout": "here", "host": "host"}
+            self.assertEqual(layout.preview(rex, plan, 2)["pane"], [76, 24])
+            # On show again, its own size is exact.
+            sizes["host"] = 161, 52
+            session["active_window_id"] = "w1"
+            self.assertEqual(rex.pane_size("host"), (161, 52))
+            self.assertEqual(rex.tab_size("host"), (161, 52))
+            # Half of the tab on show.
+            self.assertEqual(rex.pane_size("right"), (80, 52))
+
 
 REAL = terminal.Rex
 

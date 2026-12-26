@@ -116,8 +116,8 @@ class Rex:
         found = self.call(block, "size")
         return found["columns"], found["rows"]
 
-    def tab_size(self, block=None):
-        """The size of a whole tab, worked out from one pane and its share of the tab."""
+    def shares(self):
+        """Every tiled pane with its share of its tab, and whether that tab is the one on show."""
 
         def leaves(node):
             if "block_id" in node:
@@ -130,10 +130,25 @@ class Rex:
             for layer in window["layers"]:
                 if layer["kind"] == "tiled":
                     active = window["window_id"] == session.get("active_window_id")
-                    found += [(n["block_id"] == block, active, n) for n in leaves(layer["layout"])]
-        node = max(found, key=lambda f: f[:2])[2]
+                    found += [(active, n) for n in leaves(layer["layout"])]
+        return found
+
+    def tab_size(self, block=None):
+        """The size of a whole tab, worked out from one pane and its share of the tab.
+
+        Panes in a hidden tab keep the size they last had on show, so measure the tab on show.
+        """
+        node = max(self.shares(), key=lambda f: (f[0], f[1]["block_id"] == block))[1]
         width, height = self.size(node["block_id"])
         return round(width / node["rect"][2]), round(height / node["rect"][3])
+
+    def pane_size(self, block):
+        """The size a pane has once its tab is on show."""
+        share = next((n["rect"] for active, n in self.shares() if n["block_id"] == block and not active), None)
+        if not share:
+            return self.size(block)
+        width, height = self.tab_size(block)
+        return round(width * share[2]), round(height * share[3])
 
     def doctor(self, host):
         result = {
