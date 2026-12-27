@@ -183,6 +183,35 @@ ENDS_WITH_PANE = ("claude", "agy", "pi", "grok")
 PRIVATE = {"codex": ("--no-daemon", ("--remote",)), "opencode": ("--standalone", ("--server",))}
 
 
+# Members start without permission prompts, and Codex without its sandbox.
+# The second item lists options that ask for something else and so rule the default out.
+SKIP = "--dangerously-skip-permissions"
+ACCESS = {
+    "claude": (SKIP, ("--permission-mode", "--allow-dangerously-skip-permissions")),
+    "codex": (
+        "--yolo",
+        ("--dangerously-bypass-approvals-and-sandbox", "--approve-for-me")
+        + ("-s", "--sandbox", "-a", "--ask-for-approval"),
+    ),
+    "agy": (SKIP, ("--mode", "--sandbox")),
+    "opencode": ("--auto", ()),
+    "grok": ("--yolo", ("--always-approve", "--permission-mode", "--sandbox")),
+    # Pi never asks before a tool runs. This only trusts the files of the project.
+    "pi": ("-a", ("--approve", "-na", "--no-approve")),
+}
+
+
+def access_flags(agent, cli_args):
+    """Options that set what a new member may do, unless the caller already chose."""
+    if agent not in ACCESS:
+        return []
+    flag, rivals = ACCESS[agent]
+    chosen = any(a.split("=")[0] in (flag, *rivals) for a in cli_args)
+    if agent == "codex":
+        chosen = chosen or any("sandbox_mode" in a or "approval_policy" in a for a in cli_args)
+    return [] if chosen else [flag]
+
+
 def private_flag(agent, cli_args, remote):
     """The option that ties a member's work to its pane, when this version has one."""
     flag, rivals = PRIVATE.get(agent, (None, ()))
@@ -280,6 +309,7 @@ def launch(rex, root, data, ident, cli_args, interactive):
         if interactive:
             args.append("--interactive")
         args += ["--focus=false", "--cwd", workplace(task), "--label", label, "--json", "--", task["agent"]]
+        args += access_flags(task["agent"], cli_args)
         if task["agent"] in ("codex", "agy"):
             # Later rounds, and later tasks of a pool member, stay inside this one folder.
             args += ["--add-dir", str(root / "members" / ident if "members" in data else root / ident)]

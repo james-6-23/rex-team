@@ -628,6 +628,47 @@ class Handover(PoolCase):
         self.assertIsNone(flag("claude"))
         self.assertEqual(flag("codex", args=["--no-daemon"], text=""), "--no-daemon")
 
+    def test_members_start_without_prompts_unless_told_otherwise(self):
+        skip = "--dangerously-skip-permissions"
+        defaults = {
+            "claude": skip, "codex": "--yolo", "agy": skip, "opencode": "--auto", "grok": "--yolo", "pi": "-a",
+        }
+        for agent, option in defaults.items():
+            with self.subTest(agent=agent):
+                self.assertEqual(terminal.access_flags(agent, []), [option])
+                self.assertEqual(terminal.access_flags(agent, ["--model", "x"]), [option])
+                self.assertEqual(terminal.access_flags(agent, [option]), [])
+        self.assertEqual(terminal.access_flags("other", []), [])
+        for agent, *stricter in (
+            ("claude", "--permission-mode", "manual"),
+            ("codex", "--sandbox", "workspace-write"),
+            ("codex", "--sandbox=read-only"),
+            ("codex", "-c", 'approval_policy="on-request"'),
+            ("agy", "--sandbox"),
+            ("grok", "--permission-mode", "default"),
+            ("pi", "--no-approve"),
+        ):
+            with self.subTest(agent=agent, stricter=stricter):
+                self.assertEqual(terminal.access_flags(agent, stricter), [])
+
+    def test_launch_passes_the_access_option_once(self):
+        self.make_pool([task("T-01")], launch=False)
+        self.run_cli("launch", task="M01", arg=[], interactive=False)
+        args = self.rex.commands[0]
+        self.assertEqual(args[args.index("--") + 1 :][:2], ("codex", "--yolo"))
+        self.rex.commands.clear()
+        self.run_cli("launch", task="M02", arg=["--sandbox", "workspace-write"], interactive=False)
+        self.assertNotIn("--yolo", self.rex.commands[0])
+        self.assertEqual(self.rex.commands[0][-2:], ("--sandbox", "workspace-write"))
+
+    def test_ticket_allows_sub_agents_but_no_other_cli(self):
+        self.make_pool([task("T-01")])
+        self.go()
+        ticket = (self.root / "members/M01/T-01/r1/task.md").read_text()
+        self.assertIn("You may start sub-agents with the built-in feature of your own CLI", ticket)
+        self.assertIn("All of them must have finished before you publish the reply", ticket)
+        self.assertIn("Do not start other CLIs", ticket)
+
     def test_only_agreed_candidates_and_only_unfinished_work(self):
         self.start(eligible_members=["M01"])
         self.lose("M01")

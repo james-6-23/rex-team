@@ -19,7 +19,7 @@ $inputs
 
 $scope
 Keep existing changes. Do not switch branches, clean up, commit or push unless you are authorised to.
-Do not read, copy or move login credentials or the personal configuration of any CLI. Do not start other agents, terminal sessions or background services unless it says so above. If you need one, reply blocked and explain.
+Do not read, copy or move login credentials or the personal configuration of any CLI. You may start sub-agents with the built-in feature of your own CLI, as described under Member delivery. Do not start other CLIs, terminal sessions or background services unless it says so above. If you need one, reply blocked and explain.
 $mode_rules
 
 ## Acceptance and delivery

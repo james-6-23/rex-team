@@ -66,7 +66,7 @@ With more tasks than members, or with dependencies, list the members under membe
 
 - role goes under members and sums up what the member mainly does in the whole batch. If it also reviews, say so, as in "Ledger and cross review". The title is set at launch and does not change with each ticket.
 - Members are numbered M01, M02 in order, or by an id you set. A member may have project and reuse, by the same rules as a single task. A reused terminal may not have been allowed to write the batch folder when it started, so check that first, especially for codex and agy.
-- depends_on lists prerequisites, review_of the task to review and eligible_members who may take it. Leaving it out means anyone. If the user named an owner, list only that member. A member can only take tasks in its own working folder.
+- depends_on lists prerequisites, review_of the task to review and eligible_members who may take it. Leaving it out means anyone. Leave it out for reviews unless there is a reason, so that another member can step in when one runs out of quota. Authors are excluded anyway. If the user named an owner, list only that member. A member can only take tasks in its own working folder.
 - reads and writes are folders or files relative to the project, without wildcards. [] means none. Leaving them out means unknown and counts as the whole project. A review never writes, and by default reads what the reviewed task writes.
 - create refuses duplicate IDs, unknown references, loops and tasks nobody can take. serial in its output lists tasks that are independent but cannot run in parallel, undeclared those without a clear scope. If you can make them clear, change the plan and create it again.
 
@@ -153,7 +153,18 @@ python3 "$RT" probe "$B" "$ID" --timeout 8
 python3 "$RT" dispatch "$B" "$ID"
 ```
 
-Run them one by one and check each result. With shared, launch the first new member first and then the others in turn. If someone leaves or is moved away midway, the next member takes half of the roomiest pane. launch uses block_ids[0] returned by run or split. anchor_id of a split is the original terminal. Add --interactive when needed. Keep the model, provider and reasoning effort the user has set. Look up the options in the help of that CLI and pass them one by one with --arg=value. Do not pass credentials or options that skip permissions. codex and agy automatically get an --add-dir that covers only the rounds of that task. claude, opencode, pi and grok use their own permissions. For other CLIs the host first confirms the program, how it appears in the foreground and how it is operated. Never treat a shell as a member.
+Run them one by one and check each result. With shared, launch the first new member first and then the others in turn. If someone leaves or is moved away midway, the next member takes half of the roomiest pane. launch uses block_ids[0] returned by run or split. anchor_id of a split is the original terminal. Add --interactive when needed. Keep the model, provider and reasoning effort the user has set. Look up the options in the help of that CLI and pass them one by one with --arg=value. launch starts members with the options in the table below and adds them itself, so do not pass them. Apart from these do not pass credentials or options that skip permissions. codex and agy automatically get an --add-dir that covers only the rounds of that task, which does not limit them under these defaults. For other CLIs the host first confirms the program, how it appears in the foreground and how it is operated. Never treat a shell as a member.
+
+| CLI | Started as | Effect | For a stricter member pass |
+|---|---|---|---|
+| Claude Code | claude --dangerously-skip-permissions | No permission prompts | --arg=--permission-mode --arg=manual |
+| Codex | codex --yolo | No approvals and no sandbox | --arg=--sandbox --arg=workspace-write |
+| Antigravity | agy --dangerously-skip-permissions | Tool requests are approved automatically | --arg=--sandbox |
+| OpenCode | opencode --auto | Approved automatically, except what its configuration denies | No option, use deny rules in its configuration |
+| Grok | grok --yolo | Tool runs are approved automatically | --arg=--permission-mode --arg=default |
+| Pi | pi -a | Pi never asks before a tool runs, -a trusts the files of the project | --arg=--no-approve, which only ignores those files |
+
+Such members run commands without asking, so only the ticket limits what they touch, and changes outside the scope have to be caught at acceptance. Changes outside the project are not recorded at all. Passing an option of the last column leaves the default out. Logins and other dialogs still go to the user. If a version no longer knows an option, the member exits at once. Check the help of that CLI and tell the user instead of trying others.
 
 The script titles each pane with the role, without the CLI name. The title is only for reading. Always operate by block ID. Do not change a title after launch, or the script takes the pane for renamed and stops sending to it. When talking to the user, call members by their titles and add the ID where it helps.
 
@@ -178,12 +189,24 @@ Do your own independent work first, then wait for replies. By default watch retu
 | reason | Meaning | Next step |
 |---|---|---|
 | receipt / complete | A new reply arrived / all are in | Review. If some are missing, watch again |
-| attention | A member needs help, see alerts | Handle it and watch again. If you cannot right now, name other IDs or add --receipts to wait only for replies |
+| attention | A member needs help, or has been idle for half a minute without a reply, see alerts | Handle it and watch again. If you cannot right now, name other IDs or add --receipts to wait only for replies |
 | timeout | Time is up and replies are missing | Look at alerts and decide by the deadline |
 | not_dispatched | None of the remaining tasks was sent | Send them first |
 | error | A reply is damaged | Check by hand and name the other IDs to keep waiting |
 
 watch uses Rex events to look again. Events are only a nudge, and conclusions always come from files and from checking the pane. If events is lost it has switched to checking at intervals, and collecting is not affected. Nothing wakes the host when the command ends. If your agent has no notifications for background tasks, run it again yourself. For a simple limited wait for all replies, wait still works.
+
+### A member that stopped without a reply
+
+Look at its screen with probe --show, then go by what it says.
+
+- **Balance, quota or an expired login.** Only the user can solve this, so say it at once, even while others are still working. Name the member by its title, give the reason in your own words, and offer what fits: top up or sign in and then type "continue" in that pane, or switch the same pane to a model that still has quota and type "continue" there. Mention which later tasks depend on this member. Do not sign in, buy anything or change the model yourself.
+- **A short overload, rate limit or lost connection.** Ask the user to type "continue" in that pane, after the waiting time if the screen gives one.
+- **It asked a question.** Pass it on to the user, unless the ticket already answers it.
+- **It is waiting for a command of its own.** Nothing is wrong, keep waiting.
+- **It says it is done, but there is no reply file.** Ask the user to have it write the reply that the ticket asks for.
+
+The round goes on in the same pane, so do not close it, do not send the ticket again and do not open a new round. Meanwhile watch the other tasks by naming their IDs, and come back to this one when the user has answered. If the member cannot go on at all, have the user close its pane and use handover. When no other member is eligible, ask the user before you change who does what, and put what is left into a new batch if they agree.
 
 Keep the timeout shorter than the command timeout of your agent. Running out only means that replies are missing. Check the panes, handle the deadline as described in [Dispatch](dispatch.md) and record why with mark ... pending --note. Do not use rex wait to decide whether an interactive task is finished. Without a way to be woken up, do not promise to resume automatically.
 

@@ -22,7 +22,7 @@ def report(state):
     print("\x1b]7501;app=teamfixture:state=" + state + "\x1b\\", end="", flush=True)
 
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
-if mode and mode not in ("ask", "exit", "slow"):
+if mode and mode not in ("ask", "exit", "slow", "stall"):
     report(mode)
 while True:
     message = input("❯ ")
@@ -40,6 +40,12 @@ while True:
         Path("half.txt").write_text("unfinished")
         time.sleep(3)
         sys.exit(3)
+    if mode == "stall":
+        report("working")
+        time.sleep(2)
+        print("Error: Insufficient Balance", flush=True)
+        report("idle")
+        input("❯ ")
     if mode == "slow":
         report("working")
         time.sleep(4)
@@ -112,7 +118,7 @@ class IsolatedRex(unittest.TestCase):
             )
         )
 
-    def cli(self, *args, plan=None, code=0):
+    def cli(self, *args, plan=None, code=0, limit=15):
         p = subprocess.run(
             [sys.executable, str(CLI), *args],
             env=self.env,
@@ -120,7 +126,7 @@ class IsolatedRex(unittest.TestCase):
             input=json.dumps(plan),
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=limit,
             check=False,
         )
         self.assertEqual(p.returncode, code, f"{args} {p.stdout} {p.stderr}")
@@ -554,6 +560,25 @@ class IsolatedRex(unittest.TestCase):
         steps = self.cli("resume", root)["tasks"]
         self.assertEqual([steps[k]["action"] for k in steps], ["review", "dialog", "inspect"])
         self.assertEqual(self.listeners(), [])
+
+    def test_member_out_of_quota_is_noticed_and_goes_on_in_the_same_round(self):
+        root = self.start("stall")
+        self.go(root, "T-01")
+        result = self.cli("watch", root, "--timeout", "60", code=1, limit=70)
+        self.assertEqual((result["reason"], result["triggered"]), ("attention", ["T-01"]))
+        self.assertIn("idle", [a["code"] for a in result["alerts"]["T-01"]])
+        self.assertLess(result["waited_seconds"], 50)
+        # The user tops up and types in that pane.
+        block = result["tasks"]["T-01"]["block"]
+        for args in (
+            ("send", "-s", self.session, "-b", block, "continue"),
+            ("send-key", "-s", self.session, "-b", block, "enter"),
+        ):
+            subprocess.run(
+                ["rex", "-S", self.addr, "--autostart=false", *args], env=self.env, timeout=10, check=True
+            )
+        result = self.cli("watch", root, "--timeout", "12")
+        self.assertEqual((result["reason"], result["tasks"]["T-01"]["round"]), ("complete", 1))
 
     def test_watch_survives_a_lost_event_stream_and_termination(self):
         root = self.start("slow", "ask")

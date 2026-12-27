@@ -726,6 +726,35 @@ class Watch(Phase3):
         # The host already knows about these and only wants receipts.
         self.assertEqual(self.watch(receipts=True)["reason"], "timeout")
 
+    def test_member_that_stops_without_a_reply_wakes_the_host(self):
+        self.make(2, dispatch=True)
+        busy, resting = [{"state": "working"}], [{"state": "idle"}]
+        for ident, records in (("T-01", resting), ("T-02", busy)):
+            self.member(ident)["records"] = records
+        # Members pause for a moment now and then, which is no news.
+        self.assertEqual(self.watch()["reason"], "timeout")
+        with patch.object(live, "STALLED", 0.1):
+            result = self.watch()
+            self.assertEqual((result["reason"], result["triggered"]), ("attention", ["T-01"]))
+            self.assertIn("idle", [a["code"] for a in result["alerts"]["T-01"]])
+            self.assertEqual(self.watch(receipts=True)["reason"], "timeout")
+
+    def test_work_in_between_starts_the_idle_count_again(self):
+        self.make(dispatch=True)
+        look = live.Watch(self.root, ["T-01"], set(), False, False)
+        look.data, look.result = monitor.scan(self.root, ["T-01"])
+        with patch.object(live.time, "monotonic") as clock:
+            for at, state, told in ((0, "idle", 0), (29, "idle", 0), (31, "idle", 1), (32, "working", 0)):
+                self.member()["records"] = [{"state": state}]
+                clock.return_value = at
+                look.observe()
+                self.assertEqual(bool(look.urgent()), bool(told), at)
+            self.member()["records"] = [{"state": "idle"}]
+            for at, told in ((40, 0), (69, 0), (70, 1)):
+                clock.return_value = at
+                look.observe()
+                self.assertEqual(bool(look.urgent()), bool(told), at)
+
     def test_receipt_wins_when_the_member_exits_after_delivery(self):
         self.make(dispatch=True)
 

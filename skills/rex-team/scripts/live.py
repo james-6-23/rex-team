@@ -17,6 +17,8 @@ from batch import now, require, when
 
 WAITING = ("sending", "sent", "received", "pending")
 QUIET_MINUTES = 10
+# A member that ran out of quota or lost its model just stops. Seconds of idling before the host is told.
+STALLED = 30
 # Alerts that need someone to act. The rest only suggest a closer look.
 URGENT = ("waiting", "help", "gone", "moved", "replaced", "session_missing", "error")
 MESSAGES = {
@@ -347,6 +349,7 @@ class Watch:
         self.root, self.selected, self.known = root, selected, known
         self.every, self.receipts = every, receipts
         self.views, self.suspects, self.next_look, self.last_look = {}, {}, 0, 0
+        self.idle = {}
         self.data = self.result = None
 
     def observe(self, events=None):
@@ -358,6 +361,9 @@ class Watch:
             if code and view["terminal"] == "gone":
                 view["exit"] = code
         self.last_look = time.monotonic()
+        # Since when each pane has been idle. Working in between starts the count again.
+        resting = [i for i, view in self.views.items() if view["terminal"] == "idle"]
+        self.idle = {i: self.idle.get(i, self.last_look) for i in resting}
         self.next_look = self.last_look + (15 if events and not events.lost else 5)
 
     def soon(self):
@@ -368,7 +374,8 @@ class Watch:
         found = {}
         for ident, view in self.views.items():
             codes = [a["code"] for a in alerts_for(self.data, self.data["tasks"][ident], view)]
-            codes = [c for c in codes if c in URGENT]
+            stalled = self.last_look - self.idle.get(ident, self.last_look) >= STALLED
+            codes = [c for c in codes if c in URGENT or (c == "idle" and stalled)]
             if codes:
                 found[ident] = codes
         return found

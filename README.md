@@ -101,7 +101,7 @@ Use rex-team to continue the batch that was not finished last time
 ```
 
 - **Progress**: every member's task, round, time taken and latest progress, plus anything that needs attention, such as waiting for permission, having exited or being overdue.
-- **First in, first reviewed**: whichever reply arrives first is reviewed first. The host finds out early when a member is stuck at a dialog or exits unexpectedly.
+- **First in, first reviewed**: whichever reply arrives first is reviewed first. The host finds out early when a member is stuck at a dialog, exits unexpectedly or stops without a reply, for example because its balance is used up. It then tells you what to do. Usually you top up or switch the model, and type "continue" in that pane.
 - **Continuing**: the original terminals, tickets and replies are checked before anything goes on. No member is started twice, no ticket is sent twice, and accepted work is skipped. With several unfinished batches you choose.
 - **Report and archive**: a report with outcomes, evidence paths, time taken and open items. Archiving only makes a record and deletes no files.
 
@@ -191,7 +191,9 @@ python3 skills/rex-team/scripts/rex_team.py --help
 > [!IMPORTANT]
 > Every member is a real CLI that uses the quota of its account, and the content of tickets is sent to the model concerned.
 
-- **Dialogs**: folder trust dialogs at startup are answered with trust by default. Configuration in that folder may then run automatically, and each CLI remembers the choice. Use it only in folders you trust, or ask the host to leave the confirmation to you. Logins, permissions and commands are always up to you.
+- **Permissions**: members start without permission prompts, and Codex also without its sandbox. They can run commands and change any file your account can change, and changes outside the project are not recorded. The options are listed in the [operations guide](skills/rex-team/references/operations.md#launching-and-sending). For a stricter member, say so before the start, for example "run Codex in its sandbox this time".
+- **Sub-agents**: a member may use the sub-agents built into its own CLI. This uses more quota.
+- **Dialogs**: folder trust dialogs at startup are answered with trust by default. Configuration in that folder may then run automatically, and each CLI remembers the choice. Use it only in folders you trust, or ask the host to leave the confirmation to you. Logins and any other dialogs are always up to you.
 - **Targeting**: when the host cannot tell which terminal it is in, it does not guess where to split. Before every ticket it checks the session, the member's terminal, foreground process, folder and input box. If the input box holds a draft you have not sent, it neither sends a ticket nor closes the terminal.
 - **Files**: records are kept in `~/.local/state/rex-team/` and are not cleaned up automatically.
 - **Terminals**: when the work is done it closes only idle terminals opened by this batch, never your own.
