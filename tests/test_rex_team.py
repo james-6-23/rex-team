@@ -799,6 +799,39 @@ class HostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             batch.revise(self.root, self.data, self.ident, "超出预算")
 
+    def test_member_that_never_got_a_ticket_can_be_closed(self):
+        self.create()
+        for text, records in (("❯ a draft", []), ("❯", [{"state": "working"}])):
+            self.rex.screen_text, self.rex.records = text, records
+            with self.assertRaisesRegex(ValueError, "not ready"):
+                terminal.close(*self.args, None)
+        self.dialog()
+        with self.assertRaisesRegex(ValueError, "not ready"):
+            terminal.close(*self.args, None)
+        self.assertEqual((self.task["state"], "block:new" in self.rex.rows), ("prepared", True))
+        self.rex.screen_text, self.rex.records = "❯", []
+        self.assertEqual(terminal.close(*self.args, None), {"closed": "block:new"})
+        self.assertEqual((self.task["state"], self.task["closed"]), ("dropped", True))
+        for again in (terminal.close, terminal.dispatch):
+            with self.assertRaises(ValueError):
+                again(*self.args, None)
+        self.assertEqual(monitor.wait(self.root, 0)["pending"], [])
+
+    def test_member_with_a_ticket_out_cannot_be_closed(self):
+        for state in ("sending", "sent", "received", "pending", "review", "failed", "blocked"):
+            with self.subTest(state=state):
+                self.rex = FakeRex(self.project)
+                self.create()
+                self.probe()
+                self.task["state"] = state
+                with self.assertRaisesRegex(ValueError, "can be closed"):
+                    terminal.close(*self.args, None)
+        # The next round of a task that was sent before is not a fresh start either.
+        self.task.update(state="prepared", round=2)
+        with self.assertRaisesRegex(ValueError, "can be closed"):
+            terminal.close(*self.args, None)
+        self.assertIn("block:new", self.rex.rows)
+
     def test_close_requires_acceptance_and_idle(self):
         self.create()
         self.send()

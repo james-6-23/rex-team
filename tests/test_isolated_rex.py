@@ -561,6 +561,17 @@ class IsolatedRex(unittest.TestCase):
         self.assertEqual([steps[k]["action"] for k in steps], ["review", "dialog", "inspect"])
         self.assertEqual(self.listeners(), [])
 
+    def test_member_is_closed_before_it_got_a_ticket(self):
+        root = self.start("")
+        block = self.cli("launch", root, "T-01")["block"]
+        self.assertIn(block, self.panes())
+        self.cli("probe", root, "T-01", "--timeout", "3")
+        self.cli("close", root, "T-01", "--released")
+        self.assertNotIn(block, self.panes())
+        self.assertEqual(self.cli("status", root)["tasks"]["T-01"]["state"], "dropped")
+        self.cli("dispatch", root, "T-01", code=2)
+        self.cli("archive", root, "--note", "取消")
+
     def test_member_out_of_quota_is_noticed_and_goes_on_in_the_same_round(self):
         root = self.start("stall")
         self.go(root, "T-01")

@@ -640,6 +640,15 @@ class Handover(PoolCase):
             levels = [access.granted(data, m) for m in data["members"].values()]
         self.assertEqual(levels, ["full", "full", "ask"])
 
+    def test_pool_member_without_any_task_can_be_closed_unprobed(self):
+        self.make_pool([task("T-01", eligible_members=["M01"])])
+        self.assertNotIn("pid", self.data()["members"]["M02"])
+        self.run_cli("close", task="M02", checked=None)
+        self.assertTrue(self.data()["members"]["M02"]["closed"])
+        self.assertEqual(self.pairs(self.go()), [("T-01", "M01")])
+        with self.assertRaisesRegex(ValueError, "still has tasks"):
+            self.run_cli("close", task="M01", checked=None)
+
     def test_launch_follows_the_access_of_the_batch(self):
         self.make_pool([task("T-01")], launch=False, access="full")
         self.run_cli("launch", task="M01", arg=[], interactive=False)

@@ -911,17 +911,20 @@ def close(rex, root, data, ident, checked):
         owned = [t for t in data["tasks"].values() if t.get("member") == ident or t.get("pinned") == ident]
         left = [t["state"] for t in owned if t["state"] not in ("accepted", "dropped")]
         require(not left, f"this member still has tasks to accept or rework {left}")
+    # The user may change their mind before any ticket went out. Then there is no work to lose.
+    unused = bool(task.get("created")) and starting_up(data, task)
     require(
         task.get("created")
-        and task["state"] in ("accepted", "open")
+        and (unused or (task["state"] in ("accepted", "open") and task.get("pid")))
         and not task.get("closed")
-        and task["block"] != data["host"]
-        and task.get("pid"),
-        "only a pane opened by this batch, whose work is accepted, can be closed",
+        and task["block"] != data["host"],
+        "only a pane opened by this batch can be closed, once its work is accepted or if it never got a ticket",
     )
     check_ready(rex, task, checked)
     rex.run("block", "close", "-s", rex.session, task["block"])
     require(task["block"] not in rex.blocks(), "the pane is still there, check it")
+    if task["state"] == "prepared":
+        task["state"] = "dropped"  # Otherwise it would still look ready to be sent.
     for item in [task, *(t for t in owned if t.get("block") == task["block"])]:
         item["closed"] = True
         stamp(item, "closed")
