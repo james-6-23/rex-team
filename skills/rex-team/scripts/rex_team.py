@@ -110,7 +110,9 @@ def arguments():
             )
         if name == "probe":
             p.add_argument(
-                "--no-trust", action="store_true", help="do not answer the folder trust dialog at startup"
+                "--no-trust",
+                action="store_true",
+                help="leave the folder trust dialog to the user, whatever the access",
             )
             p.add_argument(
                 "--show",

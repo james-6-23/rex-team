@@ -17,7 +17,7 @@ If the service cannot be reached or a sandbox prevents the operation, report tha
 
 ## Batch plan
 
-Replace the example with the real jobs. All text fields are single lines. Put long background or evidence into an authorised file and give its path. source says who decided team, jobs and placement.
+Replace the example with the real jobs. All text fields are single lines. Put long background or evidence into an authorised file and give its path. source says who decided team, jobs, placement and permissions.
 
 ```sh
 python3 "$RT" create -s "$SESSION" --project "$ROOT" <<'JSON'
@@ -25,7 +25,8 @@ python3 "$RT" create -s "$SESSION" --project "$ROOT" <<'JSON'
   "mode": "dispatch",
   "layout": "shared",
   "language": "en",
-  "source": "Members and a split in a new tab named by the user",
+  "access": "ask",
+  "source": "Members and a split in a new tab named by the user, permissions chosen in the question",
   "goal": "Check SSE events that span packets",
   "inputs": "The parser in the project and existing local fixtures, no external API",
   "deadline": "15 minutes after sending",
@@ -38,6 +39,7 @@ JSON
 ```
 
 - language is the tag of the user's language, such as en, zh or ja, chosen as described in the main file. It is required and fixed for the batch. Write role, goal, scope, acceptance and the other text fields in that language.
+- access is what the user allows members to do without asking, as chosen in [Assembling the team](assemble.md). ask leaves every dialog to the user, trust answers the folder trust dialog, full also skips permission prompts. Left out it is ask. It is fixed for the batch and applies to replacements too. Never write trust or full unless the user chose it. It counts only inside the project folder, and a member whose project lies elsewhere is treated as ask.
 - role is what the member is responsible for. It is required for every new member and takes at most 40 terminal columns, which is about 20 Chinese or 40 Latin characters. Use a phrase the user understands at a glance, such as "Ledger" or "Security review", without IDs, CLI names or "member one". Roles in one batch must be easy to tell apart. The role alone becomes the pane title, with a number only when two members share the same role.
 - layout is tabs (a new tab per member), shared (split inside one new tab) or here (split beside the host, where create needs `-b "$HOST_BLOCK"`). Register -b for the other layouts too once the host is confirmed. New panes never take the focus.
 - The script arranges splits in a grid by team and window size, so do not split panes yourself. grid in the output of create gives columns, rows and the approximate width and height of a pane. If small is true, panes are below 50×14 and hints get cut off. Tell the user first and suggest new tabs, and go on only if they insist.
@@ -52,7 +54,7 @@ With more tasks than members, or with dependencies, list the members under membe
 
 ```json
 {
-  "mode": "dispatch", "layout": "shared", "language": "en", "source": "Named by the user", "goal": "Implement and integrate",
+  "mode": "dispatch", "layout": "shared", "language": "en", "access": "ask", "source": "Named by the user", "goal": "Implement and integrate",
   "inputs": "README.md", "deadline": "15 minutes after each ticket is sent",
   "members": [{"agent": "claude", "role": "Interface and backend"}, {"agent": "codex", "role": "Backend review"}],
   "max_parallel": 2,
@@ -153,7 +155,9 @@ python3 "$RT" probe "$B" "$ID" --timeout 8
 python3 "$RT" dispatch "$B" "$ID"
 ```
 
-Run them one by one and check each result. With shared, launch the first new member first and then the others in turn. If someone leaves or is moved away midway, the next member takes half of the roomiest pane. launch uses block_ids[0] returned by run or split. anchor_id of a split is the original terminal. Add --interactive when needed. Keep the model, provider and reasoning effort the user has set. Look up the options in the help of that CLI and pass them one by one with --arg=value. launch starts members with the options in the table below and adds them itself, so do not pass them. Apart from these do not pass credentials or options that skip permissions. codex and agy automatically get an --add-dir that covers only the rounds of that task, which does not limit them under these defaults. For other CLIs the host first confirms the program, how it appears in the foreground and how it is operated. Never treat a shell as a member.
+Run them one by one and check each result. With shared, launch the first new member first and then the others in turn. If someone leaves or is moved away midway, the next member takes half of the roomiest pane. launch uses block_ids[0] returned by run or split. anchor_id of a split is the original terminal. Add --interactive when needed. Keep the model, provider and reasoning effort the user has set. Look up the options in the help of that CLI and pass them one by one with --arg=value. Do not pass credentials or options that skip permissions. launch adds the options in the table below itself when access allows it. Otherwise it refuses them, and every other option about permissions unless its value is known to be strict. codex and agy automatically get an --add-dir that covers only the rounds of that task, which does not limit them under full access. For other CLIs the host first confirms the program, how it appears in the foreground and how it is operated. Never treat a shell as a member.
+
+With access full, for Pi also with trust, members start like this:
 
 | CLI | Started as | Effect | For a stricter member pass |
 |---|---|---|---|
@@ -164,13 +168,15 @@ Run them one by one and check each result. With shared, launch the first new mem
 | Grok | grok --yolo | Tool runs are approved automatically | --arg=--permission-mode --arg=default |
 | Pi | pi -a | Pi never asks before a tool runs, -a trusts the files of the project | --arg=--no-approve, which only ignores those files |
 
-Such members run commands without asking, so only the ticket limits what they touch, and changes outside the scope have to be caught at acceptance. Changes outside the project are not recorded at all. Passing an option of the last column leaves the default out. Logins and other dialogs still go to the user. If a version no longer knows an option, the member exits at once. Check the help of that CLI and tell the user instead of trying others.
+With ask and trust none of these options is added, apart from -a for Pi with trust, and each CLI follows its own configuration, which the user may have loosened already. Members then stop at permission prompts, watch reports them under attention, and you tell the user which pane needs an answer. Pi has no such prompts at any level.
+
+Members with full access run commands without asking, so only the ticket limits what they touch, and changes outside the scope have to be caught at acceptance. Changes outside the project are not recorded at all. Passing an option of the last column leaves the default out. Logins and other dialogs still go to the user. If a version no longer knows an option, the member exits at once. Check the help of that CLI and tell the user instead of trying others.
 
 The script titles each pane with the role, without the CLI name. The title is only for reading. Always operate by block ID. Do not change a title after launch, or the script takes the pane for renamed and stops sending to it. When talking to the user, call members by their titles and add the ID where it helps.
 
 probe returns the state of the terminal, which is separate from the state of the ticket. ready means an empty input box was recognised. starting means it is initialising, working or its input box is not recognised yet. blocked means a dialog needs checking. While a new pane starts up, a login screen that still turns a spinner may be signing in with saved credentials, so probe waits for it until the timeout before it reports blocked. failed means the process, identity or query is wrong. program_status may have no records, and done may come from a program that already exited, so read it together with process, folder, input box and the records of the current process. Add --show only when the screen itself has to be looked at, and mind that the output may contain private text. The script tells text in the input box apart by how it is displayed. Dim hints drawn by the CLI count as empty and text in the normal colour counts as a draft, whatever it says. Without styles, only the known hints of each CLI are accepted. If the box is not recognised, the host may pass this fingerprint to --checked of dispatch or close only after confirming that it is empty. In a pool use `schedule "$B" --apply --checked M01=fingerprint`. That vouches only for this one screen, and any change means checking again. The script then makes sure that the whole ticket is on screen before it presses Enter. If it cannot tell that the ticket was submitted it stops at sending. After checking the screen you can run dispatch once more with the new fingerprint, which only presses Enter. Never send to a pane that has text typed in, an unclear state, a login page, a permission dialog or a running program.
 
-Folder trust dialogs at startup are answered with trust by default, without asking the user. For claude the cursor is moved first, for grok y is pressed, the others are confirmed directly, and different trust dialogs in a row are handled one at a time. This applies only to the first round of terminals this batch opened, with one key press per screen. Dialogs that are not recognised, and logins, commands and permission requests, go to the user. If the user wants to confirm it themselves, add --no-trust to probe.
+Folder trust dialogs at startup are answered with trust only when access is trust or full. With ask, probe reports blocked, so tell the user which pane waits and run probe again once it is answered. For claude the cursor is moved first, for grok y is pressed, the others are confirmed directly, and different trust dialogs in a row are handled one at a time. This applies only to the first round of terminals this batch opened, with one key press per screen. Dialogs that are not recognised, and logins, commands and permission requests, go to the user. To leave a single one to the user anyway, add --no-trust to probe.
 
 When a member reports no status, the script first looks for the activity indicator above the input box and then requires the screen to stand still for more than a second. Otherwise reason is "the member is busy". If reason is "terminal answers left in the input box", the box holds Rex's automatic answer to a status or version query, not something the user typed. probe clears it with backspace only in the first round of terminals this batch opened, and otherwise the user has to. Grok's welcome page hides such text, so its box is cleared once before it is first reported as ready.
 

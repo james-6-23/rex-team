@@ -86,7 +86,17 @@ If you have not named members, the host checks which CLIs are installed and sugg
 | **Codex ×1** | Uses less quota, one member reviews everything |
 | **Claude + Codex + OpenCode** | Wider coverage, adding the view of a first-time user |
 
-You can also type your own, such as "Claude ×2 and agy". The table shows a dispatch. A round table needs at least two members, and with only one CLI installed it can open two separate terminals. The way of working and the terminal placement are part of the same question, and nothing you have already said is asked again. When it has to ask, it starts members only after you answer.
+You can also type your own, such as "Claude ×2 and agy". The table shows a dispatch. A round table needs at least two members, and with only one CLI installed it can open two separate terminals. The way of working, the terminal placement and the permissions of members are part of the same question, and nothing you have already said is asked again. When it has to ask, it starts members only after you answer.
+
+You choose one of three permission levels, which applies to this batch only:
+
+| Option | Effect |
+|---|---|
+| **Ask me (recommended, default)** | Each CLI keeps its own permission settings and you answer every dialog. The safest, but members wait for you more often |
+| **Trust this folder** | Only the folder trust dialog at startup is answered for you, everything else still asks |
+| **Full access** | Also skips permission prompts, and Codex runs without its sandbox |
+
+To avoid choosing every time, say "full access" in your request or put it in your own global instructions, such as `~/.claude/CLAUDE.md`. Files of the project do not count.
 
 If the agent has no question tool, such as Pi without a question extension, it proposes an arrangement in one sentence and waits for you to confirm.
 
@@ -191,9 +201,9 @@ python3 skills/rex-team/scripts/rex_team.py --help
 > [!IMPORTANT]
 > Every member is a real CLI that uses the quota of its account, and the content of tickets is sent to the model concerned.
 
-- **Permissions**: members start without permission prompts, and Codex also without its sandbox. They can run commands and change any file your account can change, and changes outside the project are not recorded. The options are listed in the [operations guide](skills/rex-team/references/operations.md#launching-and-sending). For a stricter member, say so before the start, for example "run Codex in its sandbox this time".
+- **Permissions**: nothing is loosened by default. Each CLI follows its own configuration, so what you have already allowed there is not asked again. With full access members run commands without asking. They can then change any file your account can change, and changes outside the project are not recorded. Pi never asks before it runs a tool, whichever level you choose. The options are listed in the [operations guide](skills/rex-team/references/operations.md#launching-and-sending). For a stricter member under full access, say so before the start, for example "run Codex in its sandbox this time".
 - **Sub-agents**: a member may use the sub-agents built into its own CLI. This uses more quota.
-- **Dialogs**: folder trust dialogs at startup are answered with trust by default. Configuration in that folder may then run automatically, and each CLI remembers the choice. Use it only in folders you trust, or ask the host to leave the confirmation to you. Logins and any other dialogs are always up to you.
+- **Dialogs**: folder trust dialogs are yours to answer by default. With "Trust this folder" or "Full access" they are answered with trust. Configuration in that folder may then run automatically, and each CLI remembers the choice, so choose this only for folders you trust. Logins and any other dialogs are always up to you.
 - **Targeting**: when the host cannot tell which terminal it is in, it does not guess where to split. Before every ticket it checks the session, the member's terminal, foreground process, folder and input box. If the input box holds a draft you have not sent, it neither sends a ticket nor closes the terminal.
 - **Files**: records are kept in `~/.local/state/rex-team/` and are not cleaned up automatically.
 - **Terminals**: when the work is done it closes only idle terminals opened by this batch, never your own.
@@ -215,6 +225,7 @@ skills/rex-team/
 ├── scripts/
 │   ├── rex_team.py       command-line entry point for the host
 │   ├── terminal.py       finding, launching, sending to and closing REX terminals
+│   ├── access.py         what members may do without asking
 │   ├── layout.py         split grid and pane sizes
 │   ├── style.py          tells hints from drafts in the input box by colour
 │   ├── batch.py          batch index, tickets and rounds
@@ -229,7 +240,7 @@ skills/rex-team/
 │   ├── schedule.py       sends the tickets of a member pool
 │   └── changes.py        what each round changed
 └── references/
-    ├── assemble.md       asking about members, way of working and placement
+    ├── assemble.md       asking about members, way of working, placement, access
     ├── dispatch.md       dispatch, acceptance and task states
     ├── discussion.md     round table
     └── operations.md     operating the REX terminal

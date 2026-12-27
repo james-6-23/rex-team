@@ -16,6 +16,8 @@ from string import Template
 SKILL = Path(__file__).resolve().parents[1]
 BASE = Path.home() / ".local/state/rex-team"
 AGENTS = ("claude", "codex", "opencode", "agy", "pi", "grok")
+# What the user allows members, each level including the one before. Nothing is allowed unasked.
+ACCESS = ("ask", "trust", "full")
 ROUND_FIELDS = (
     *("round", "state", "ticket", "receipt", "note", "followup", "times", "ack", "progress"),
     *("member", "upstream", "reviewed", "changes", "handover", "length"),
@@ -150,6 +152,8 @@ def prepare(plan, project, host):
         isinstance(language, str) and LANGUAGE.fullmatch(language),
         "set language to the tag of the language the user writes in, such as en, zh or ja",
     )
+    access = plan.get("access", "ask")
+    require(access in ACCESS, "access must be ask, trust or full, as the user chose")
     specs = plan["tasks"]
     discussion = mode == "discussion"
     require(
@@ -161,6 +165,8 @@ def prepare(plan, project, host):
         ident = f"D-01/M{i:02d}" if discussion else f"T-{i:02d}"
         agent = one_line(spec["agent"])
         require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", agent), "invalid CLI name")
+        # Where the file system ignores case, Codex would start codex, but without the rules for it.
+        require(agent in AGENTS or agent.lower() not in AGENTS, f"write {agent} in lower case")
         block = spec.get("reuse")
         if block is not None:
             require(
@@ -213,6 +219,7 @@ def prepare(plan, project, host):
         "deadline_at": when(deadline_at).isoformat() if deadline_at else None,
         "source": one_line(plan["source"]),
         "language": language,
+        "access": access,
     }
 
 
@@ -300,6 +307,7 @@ def save(root, data):
             "server",
             "deadline",
             "language",
+            "access",
         )
         if k in data
     ]

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS), str(TESTS.parent / "skills/rex-team/scripts")]
+import access
 import batch
 import changes
 import live
@@ -628,31 +629,19 @@ class Handover(PoolCase):
         self.assertIsNone(flag("claude"))
         self.assertEqual(flag("codex", args=["--no-daemon"], text=""), "--no-daemon")
 
-    def test_members_start_without_prompts_unless_told_otherwise(self):
-        skip = "--dangerously-skip-permissions"
-        defaults = {
-            "claude": skip, "codex": "--yolo", "agy": skip, "opencode": "--auto", "grok": "--yolo", "pi": "-a",
-        }
-        for agent, option in defaults.items():
-            with self.subTest(agent=agent):
-                self.assertEqual(terminal.access_flags(agent, []), [option])
-                self.assertEqual(terminal.access_flags(agent, ["--model", "x"]), [option])
-                self.assertEqual(terminal.access_flags(agent, [option]), [])
-        self.assertEqual(terminal.access_flags("other", []), [])
-        for agent, *stricter in (
-            ("claude", "--permission-mode", "manual"),
-            ("codex", "--sandbox", "workspace-write"),
-            ("codex", "--sandbox=read-only"),
-            ("codex", "-c", 'approval_policy="on-request"'),
-            ("agy", "--sandbox"),
-            ("grok", "--permission-mode", "default"),
-            ("pi", "--no-approve"),
-        ):
-            with self.subTest(agent=agent, stricter=stricter):
-                self.assertEqual(terminal.access_flags(agent, stricter), [])
+    def test_access_ends_at_the_project_folder(self):
+        (self.project / "inside").mkdir()
+        with tempfile.TemporaryDirectory() as other:
+            places = {"M01": ".", "M02": "inside", "M03": other}
+            self.plan.update(access="full", max_parallel=3)
+            self.plan["members"] = [{"agent": "codex", "role": m, "project": p} for m, p in places.items()]
+            self.plan["tasks"] = [task("T-01")]
+            data = pool.prepare(self.plan, self.project, "block:host")
+            levels = [access.granted(data, m) for m in data["members"].values()]
+        self.assertEqual(levels, ["full", "full", "ask"])
 
-    def test_launch_passes_the_access_option_once(self):
-        self.make_pool([task("T-01")], launch=False)
+    def test_launch_follows_the_access_of_the_batch(self):
+        self.make_pool([task("T-01")], launch=False, access="full")
         self.run_cli("launch", task="M01", arg=[], interactive=False)
         args = self.rex.commands[0]
         self.assertEqual(args[args.index("--") + 1 :][:2], ("codex", "--yolo"))
@@ -660,6 +649,15 @@ class Handover(PoolCase):
         self.run_cli("launch", task="M02", arg=["--sandbox", "workspace-write"], interactive=False)
         self.assertNotIn("--yolo", self.rex.commands[0])
         self.assertEqual(self.rex.commands[0][-2:], ("--sandbox", "workspace-write"))
+
+    def test_launch_refuses_to_go_beyond_the_choice_and_can_be_repeated(self):
+        self.make_pool([task("T-01")], launch=False, access="ask")
+        self.assertIn("- access  ask", (self.root / "index.md").read_text())
+        with self.assertRaisesRegex(ValueError, "did not choose full access"):
+            self.run_cli("launch", task="M01", arg=["--yolo"], interactive=False)
+        self.assertEqual((self.rex.commands, self.data()["members"]["M01"]["state"]), ([], "planned"))
+        self.run_cli("launch", task="M01", arg=[], interactive=False)
+        self.assertNotIn("--yolo", self.rex.commands[0])
 
     def test_ticket_allows_sub_agents_but_no_other_cli(self):
         self.make_pool([task("T-01")])

@@ -115,6 +115,7 @@ class HostTests(unittest.TestCase):
             "mode": "dispatch",
             "layout": "here",
             "language": "en",
+            "access": "trust",
             "source": "用户指定",
             "goal": "验证",
             "inputs": "仅查看指定文件",
@@ -276,6 +277,48 @@ class HostTests(unittest.TestCase):
         self.rex.records = [{"state": "idle"}]
         self.rex.screen_text += "\n❯"
         self.assertEqual(self.probe(), "ready")
+
+    def test_trust_dialog_is_left_to_the_user_unless_allowed(self):
+        for access in ("ask", None):
+            with self.subTest(access=access):
+                self.plan["access"] = access
+                if access is None:
+                    del self.plan["access"]
+                self.rex = FakeRex(self.project)
+                self.create()
+                self.assertEqual(self.data["access"], "ask")
+                self.dialog()
+                result = terminal.probe(*self.args, True, False)
+                self.assertEqual(result["state"], "blocked")
+                self.assertIn("the user has to answer", result["reason"])
+                self.assertEqual((len(self.rex.commands), self.task["trust_actions"]), (1, []))
+        # A batch from before the choice existed is treated the same.
+        del self.data["access"]
+        self.assertEqual(self.probe(), "blocked")
+        self.assertEqual(len(self.rex.commands), 1)
+        # Once the user has answered, the member goes on as usual.
+        self.rex.screen_text, self.rex.records = "❯", [{"state": "idle"}]
+        self.assertEqual(self.probe(), "ready")
+
+    def test_trust_dialog_of_another_folder_is_left_to_the_user(self):
+        with tempfile.TemporaryDirectory() as other:
+            self.plan["tasks"][0]["project"] = other
+            self.create()
+            self.rex.fg["cwd"] = other
+            self.dialog()
+            self.assertEqual(self.probe(), "blocked")
+        self.assertEqual(len(self.rex.commands), 1)
+
+    def test_known_clis_are_written_in_lower_case(self):
+        for agent in ("OpenCode", "PI", "Codex"):
+            self.plan["tasks"][0]["agent"] = agent
+            with self.assertRaisesRegex(ValueError, "in lower case"):
+                self.create()
+
+    def test_unknown_access_is_refused(self):
+        for access in ("all", "", None, True, ["full"]):
+            with self.subTest(access=access), self.assertRaisesRegex(ValueError, "access must be"):
+                batch.prepare({**self.plan, "access": access}, self.project, "block:host")
 
     def test_trust_requires_stable_screen_and_matching_status(self):
         self.create()
