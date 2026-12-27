@@ -88,15 +88,15 @@ If you have not named members, the host checks which CLIs are installed and sugg
 
 You can also type your own, such as "Claude ×2 and agy". The table shows a dispatch. A round table needs at least two members, and with only one CLI installed it can open two separate terminals. The way of working, the terminal placement and the permissions of members are part of the same question, and nothing you have already said is asked again. When it has to ask, it starts members only after you answer.
 
-You choose one of three permission levels, which applies to this batch only:
+You also choose what members may do without asking you first. This applies to this job only:
 
 | Option | Effect |
 |---|---|
-| **Ask me (recommended, default)** | Each CLI keeps its own permission settings and you answer every dialog. The safest, but members wait for you more often |
-| **Trust this folder** | Only the folder trust dialog at startup is answered for you, everything else still asks |
-| **Full access** | Also skips permission prompts, and Codex runs without its sandbox |
+| **Ask me as usual (recommended, default)** | Members stop and wait for your OK whenever they normally would. The safest, but look in on them now and then |
+| **Skip only the trust question** | You are not asked at the start whether you trust this folder. After that they ask as usual |
+| **Allow everything** | Members run commands and change files without asking. They can reach everything on this computer that you can, not only this folder |
 
-To avoid choosing every time, say "full access" in your request or put it in your own global instructions, such as `~/.claude/CLAUDE.md`. Files of the project do not count.
+To avoid choosing every time, say "allow members everything" in your request or put it in your own global instructions, such as `~/.claude/CLAUDE.md`. Files of the project do not count.
 
 If the agent has no question tool, such as Pi without a question extension, it proposes an arrangement in one sentence and waits for you to confirm.
 
@@ -201,9 +201,9 @@ python3 skills/rex-team/scripts/rex_team.py --help
 > [!IMPORTANT]
 > Every member is a real CLI that uses the quota of its account, and the content of tickets is sent to the model concerned.
 
-- **Permissions**: nothing is loosened by default. Each CLI follows its own configuration, so what you have already allowed there is not asked again. With full access members run commands without asking. They can then change any file your account can change, and changes outside the project are not recorded. Pi never asks before it runs a tool, whichever level you choose. The options are listed in the [operations guide](skills/rex-team/references/operations.md#launching-and-sending). For a stricter member under full access, say so before the start, for example "run Codex in its sandbox this time".
+- **Permissions**: nothing is loosened by default. Each CLI follows its own configuration, so what you have already allowed there is not asked again. If you allow everything, members run commands without asking, and Codex runs without its sandbox. They can then change any file your account can change, and changes outside the project are not recorded. Pi never asks before it runs a tool, whichever level you choose. The options are listed in the [operations guide](skills/rex-team/references/operations.md#launching-and-sending). To allow everything but keep one member stricter, say so before the start, for example "run Codex in its sandbox this time".
 - **Sub-agents**: a member may use the sub-agents built into its own CLI. This uses more quota.
-- **Dialogs**: folder trust dialogs are yours to answer by default. With "Trust this folder" or "Full access" they are answered with trust. Configuration in that folder may then run automatically, and each CLI remembers the choice, so choose this only for folders you trust. Logins and any other dialogs are always up to you.
+- **Dialogs**: folder trust dialogs are yours to answer by default. With "Skip only the trust question" or "Allow everything" they are answered with trust. Configuration in that folder may then run automatically, and each CLI remembers the choice, so choose this only for folders you trust. Logins and any other dialogs are always up to you.
 - **Targeting**: when the host cannot tell which terminal it is in, it does not guess where to split. Before every ticket it checks the session, the member's terminal, foreground process, folder and input box. If the input box holds a draft you have not sent, it neither sends a ticket nor closes the terminal.
 - **Files**: records are kept in `~/.local/state/rex-team/` and are not cleaned up automatically.
 - **Terminals**: when the work is done it closes only idle terminals opened by this batch, never your own.
