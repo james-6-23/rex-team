@@ -8,8 +8,8 @@
 
 One agent is the host. It opens terminals, hands out tickets, collects and reviews the replies, and gives you one summary.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2EC9B0.svg)](LICENSE)
-[![Agent Skill](https://img.shields.io/badge/Agent-Skill-2EC9B0.svg)](skills/rex-team/SKILL.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-A86BFF.svg)](LICENSE)
+[![Agent Skill](https://img.shields.io/badge/Agent-Skill-A86BFF.svg)](skills/rex-team/SKILL.md)
 
 English | [简体中文](README.zh-CN.md)
 

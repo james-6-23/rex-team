@@ -8,8 +8,8 @@
 
 一个 Agent 当主持人，负责开终端、派工单、收回执、复核，最后给你一份汇总。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-2EC9B0.svg)](LICENSE)
-[![Agent Skill](https://img.shields.io/badge/Agent-Skill-2EC9B0.svg)](skills/rex-team/SKILL.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-A86BFF.svg)](LICENSE)
+[![Agent Skill](https://img.shields.io/badge/Agent-Skill-A86BFF.svg)](skills/rex-team/SKILL.md)
 
 [English](README.md) | 简体中文
 
